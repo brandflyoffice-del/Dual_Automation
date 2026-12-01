@@ -322,6 +322,25 @@ async function millionVerifier(list: EmailCheck[]): Promise<EmailCheck[]> {
   return out;
 }
 
+/** n quick port-25 connections in a row (gap ms apart): shows whether the host throttles outbound mail connections. */
+export async function connectionBurst(n: number, gapMs: number) {
+  const host = (await mxHosts("gmail.com").catch(() => null))?.[0] ?? "gmail-smtp-in.l.google.com";
+  const out: string[] = [];
+  for (let i = 0; i < n; i++) {
+    const t = Date.now();
+    const r = await new Promise<string>((resolve) => {
+      const s = net.connect({ host, port: 25, family: 4 });
+      s.setTimeout(12_000);
+      s.once("data", (b) => { resolve(String(b).slice(0, 3)); s.end("QUIT\r\n"); s.destroy(); });
+      s.once("timeout", () => { resolve("hang"); s.destroy(); });
+      s.once("error", (e) => resolve("err " + ((e as { code?: string }).code ?? "")));
+    });
+    out.push(`${i + 1}:${r}(${Date.now() - t}ms)`);
+    if (gapMs) await sleep(gapMs);
+  }
+  return out;
+}
+
 /** Can this server check mailboxes? DNS (MX of gmail.com) and an outbound port-25 connection to Google's mail server. */
 export async function checkerHealth() {
   const t0 = Date.now();
