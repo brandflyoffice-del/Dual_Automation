@@ -59,6 +59,7 @@ async function run(state: QueueCheck) {
     const checks = await verifyEmails(
       queued.map((l) => l.email),
       {
+        budgetMs: 3 * 3_600_000,
         onProgress: (done) => {
           state.checked = done;
           state.message = `Checked ${done} of ${state.total} emails…`;

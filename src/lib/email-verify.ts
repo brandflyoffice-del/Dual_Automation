@@ -79,6 +79,8 @@ function classify(r: Reply): "accepted" | "invalid" | "blocked" | "temp" | "othe
   if (r.code >= 400 && r.code < 500) return "temp"; // greylisting, mailbox full, Google 421 4.7.x / Microsoft 451 4.7.650 throttling
   // Google uses 5.2.1 both for a disabled account and for "receiving mail too fast"
   if (/5\.2\.1/.test(r.text)) return /rate|too fast|too many/i.test(r.text) ? "temp" : "invalid";
+  // "Relay access denied" at RCPT: this mail server does not take mail for the domain at all, so the email would bounce
+  if (/relay(ing)? (access )?(denied|not permitted)|not permitted to relay|unable to relay/i.test(r.text)) return "invalid";
   // Microsoft 365 "5.4.1 Recipient address rejected: Access denied" is its directory check (the user does not exist)
   if (/5\.4\.1/.test(r.text) && /access denied/i.test(r.text)) return "invalid";
   if (BLOCKED.test(r.text) && !/5\.1\.1|no such user|user unknown/i.test(r.text)) return "blocked";
@@ -163,26 +165,28 @@ const pick = <T,>(a: T[]) => a[Math.floor(Math.random() * a.length)];
 const fakePerson = (domain: string) => `${pick(FIRST)}.${pick(LAST)}${Math.floor(10 + Math.random() * 89)}@${domain}`;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-// Politeness, so the server IP does not get listed for probing: a gap between new connections, one session at a time
-// per big provider (Google, Microsoft, gateways), and a provider that answers 5.7.x is left alone for 6 hours.
+// Politeness, so the server IP does not get listed for probing: a gap between new connections, at most 3 sessions at a
+// time per big provider (Google, Microsoft, gateways) and 1 per other mail server, and a provider that answers 5.7.x is
+// left alone for 6 hours. (One session at a time for all of Microsoft made a 200-lead check take over an hour.)
 let nextSlot = 0;
 async function pace() {
-  const gap = Number(process.env.VERIFY_GAP_MS ?? 1500);
+  const gap = Number(process.env.VERIFY_GAP_MS ?? 1000);
   const at = Math.max(Date.now(), nextSlot);
   nextSlot = at + gap;
   if (at > Date.now()) await sleep(at - Date.now());
 }
-const locks = new Map<string, Promise<void>>();
+const slots = new Map<string, { busy: number; waiting: (() => void)[] }>();
 async function withLock<T>(k: string, fn: () => Promise<T>): Promise<T> {
-  const prev = locks.get(k) ?? Promise.resolve();
-  let release!: () => void;
-  const mine = new Promise<void>((r) => (release = r));
-  locks.set(k, prev.then(() => mine));
-  await prev;
+  const cap = BIG.has(k) ? Number(process.env.VERIFY_PROVIDER_SESSIONS ?? 3) : 1;
+  const s = slots.get(k) ?? { busy: 0, waiting: [] };
+  slots.set(k, s);
+  if (s.busy >= cap) await new Promise<void>((r) => s.waiting.push(r));
+  s.busy++;
   try {
     return await fn();
   } finally {
-    release();
+    s.busy--;
+    s.waiting.shift()?.();
   }
 }
 const blockedUntil = new Map<string, number>();
@@ -216,7 +220,7 @@ function smtpIdentity() {
 }
 
 /** Checks all addresses of one domain (one or two SMTP sessions, retry once on "try later"). */
-async function checkDomain(domain: string, emails: string[]): Promise<EmailCheck[]> {
+async function checkDomain(domain: string, emails: string[], deadline: number): Promise<EmailCheck[]> {
   const out = (email: string, verdict: Verdict, reason: string, provider = ""): EmailCheck => ({
     email, verdict, reason, provider, role: ROLE.has(email.split("@")[0]), source: "smtp",
   });
@@ -230,6 +234,7 @@ async function checkDomain(domain: string, emails: string[]): Promise<EmailCheck
   if (blockedProviders.has(provider)) return emails.map((e) => out(e, "blocked", `${provider} refused our checks earlier in this run`, provider));
 
   let last: { replies: Map<string, Reply>; error?: string } = { replies: new Map() };
+  let answered = hosts[0];
   for (let attempt = 0; attempt < 2; attempt++) {
     for (const host of hosts.slice(0, 3)) {
       // persons first, then the random probes (a server that blocks after N recipients still answers for the people)
@@ -237,17 +242,34 @@ async function checkDomain(domain: string, emails: string[]): Promise<EmailCheck
         await pace();
         return smtpSession(host, [...emails, ...probes], helo, from);
       });
+      answered = host;
       if (last.replies.size) break; // this server answered; others would say the same
     }
     const refused = [...last.replies.values()].some((r) => classify(r) === "blocked") || /stalled/.test(last.error ?? "");
     if (refused && BIG.has(provider)) blockedProviders.add(provider);
     const temp = [...last.replies.values()].some((r) => classify(r) === "temp");
     if (!temp || attempt === 1) break;
-    await sleep(Number(process.env.VERIFY_GREYLIST_WAIT_MS ?? 360_000)); // greylisting (Postgrey waits 300 s): retry once, same IP and sender
+    // greylisting (Postgrey waits 300 s): retry once, same IP and sender, only if the run's time budget allows it
+    const wait = Math.min(Number(process.env.VERIFY_GREYLIST_WAIT_MS ?? 360_000), deadline - Date.now() - 60_000);
+    if (wait < 30_000) break;
+    await sleep(wait);
   }
 
   // only clear answers count for the catch-all test ("try later" on a random address proves nothing)
-  const probeReplies = (probes.map((p) => last.replies.get(p)).filter(Boolean) as Reply[]).filter((r) => ["accepted", "invalid"].includes(classify(r)));
+  const decisive = (m: Map<string, Reply>) => (probes.map((p) => m.get(p)).filter(Boolean) as Reply[]).filter((r) => ["accepted", "invalid"].includes(classify(r)));
+  let probeReplies = decisive(last.replies);
+  const someoneAccepted = emails.some((e) => { const r = last.replies.get(e); return !!r && classify(r) === "accepted"; });
+  let probeNote = probes.map((p) => last.replies.get(p)).filter(Boolean).map((r) => (r as Reply).text.slice(0, 60)).join(" / ") || last.error || "no reply";
+  if (!probeReplies.length && someoneAccepted && !blockedProviders.has(provider)) {
+    // Some servers (Microsoft) stop answering after the first recipient of a session: ask the catch-all question alone
+    const again = await withLock(BIG.has(provider) ? provider : answered, async () => {
+      await pace();
+      return smtpSession(answered, probes, helo, from);
+    });
+    probeReplies = decisive(again.replies);
+    probeNote = [...again.replies.values()].map((r) => r.text.slice(0, 60)).join(" / ") || again.error || probeNote;
+    for (const p of probes) if (again.replies.has(p)) last.replies.set(p, again.replies.get(p)!);
+  }
   const catchAll = probeReplies.length > 0 && probeReplies.every((r) => classify(r) === "accepted");
   return emails.map((email) => {
     const r = last.replies.get(email);
@@ -257,7 +279,7 @@ async function checkDomain(domain: string, emails: string[]): Promise<EmailCheck
     if (c === "blocked") return out(email, "blocked", r.text.slice(0, 160), provider);
     if (c === "temp" || c === "other") return out(email, "unknown", r.text.slice(0, 160), provider);
     if (catchAll) return out(email, "catch_all", "the domain accepts any address, so this person cannot be confirmed", provider);
-    if (!probeReplies.length) return out(email, "unknown", "accepted, but the catch-all test got no answer", provider);
+    if (!probeReplies.length) return out(email, "unknown", `accepted, but the catch-all test got no clear answer (${probeNote.slice(0, 120)})`, provider);
     return out(email, "ok", "the mail server confirmed this mailbox", provider);
   });
 }
@@ -306,14 +328,34 @@ export async function checkerHealth() {
 
 const FRESH_DAYS: Record<Verdict, number> = { ok: 21, invalid: 60, disposable: 365, catch_all: 21, unknown: 1, blocked: 1 };
 
+const NOT_IN_TIME = "not checked in time (the check has a time limit); it is checked again next time";
+
+function saveChecks(list: EmailCheck[]) {
+  return Promise.all(
+    list
+      .filter((c) => c.reason !== NOT_IN_TIME)
+      .map((c) =>
+        db.emailCheck
+          .upsert({
+            where: { email: c.email },
+            create: { email: c.email, domain: c.email.split("@")[1], verdict: c.verdict, reason: c.reason, role: c.role, provider: c.provider, source: c.source },
+            update: { verdict: c.verdict, reason: c.reason, role: c.role, provider: c.provider, source: c.source, checkedAt: new Date() },
+          })
+          .catch(() => null),
+      ),
+  );
+}
+
 /**
  * Verdict for every address (cached in email_checks: a confirmed result is reused for weeks, an uncertain one for a day).
- * Domains are checked in parallel (default 6), all addresses of one domain in one SMTP session.
+ * Domains are checked in parallel (default 8), all addresses of one domain in one SMTP session. budgetMs bounds the whole
+ * run (a launch must answer n8n in time): addresses not reached by then come back "unknown" and are not saved.
  */
 export async function verifyEmails(
   input: string[],
-  opts: { concurrency?: number; useCache?: boolean; onProgress?: (done: number, total: number) => void } = {},
+  opts: { concurrency?: number; useCache?: boolean; budgetMs?: number; onProgress?: (done: number, total: number) => void } = {},
 ): Promise<EmailCheck[]> {
+  const deadline = Date.now() + (opts.budgetMs ?? 8 * 60_000);
   const emails = [...new Set(input.map((e) => String(e).trim().toLowerCase()).filter(Boolean))].slice(0, 1000);
   const results = new Map<string, EmailCheck>();
   for (const e of emails) if (!SYNTAX.test(e)) results.set(e, { email: e, verdict: "invalid", reason: "not a valid email address", role: false, provider: "", source: "smtp" });
@@ -334,32 +376,30 @@ export async function verifyEmails(
   let next = 0;
   const fresh: EmailCheck[] = [];
   await Promise.all(
-    Array.from({ length: Math.min(opts.concurrency ?? 6, domains.length) }, async () => {
+    Array.from({ length: Math.min(opts.concurrency ?? 8, domains.length) }, async () => {
       while (next < domains.length) {
         const [domain, list] = domains[next++];
-        // at most 15 people per session (servers cut long sessions); the probes ride along in each one
-        for (let k = 0; k < list.length; k += 15) fresh.push(...(await checkDomain(domain, list.slice(k, k + 15))));
+        if (Date.now() > deadline - 45_000) {
+          fresh.push(...list.map((email): EmailCheck => ({ email, verdict: "unknown", reason: NOT_IN_TIME, role: ROLE.has(email.split("@")[0]), provider: "", source: "smtp" })));
+        } else {
+          // at most 15 people per session (servers cut long sessions); the probes ride along in each one
+          for (let k = 0; k < list.length; k += 15) {
+            const got = await checkDomain(domain, list.slice(k, k + 15), deadline);
+            fresh.push(...got);
+            await saveChecks(got); // saved as it goes, so a long run that is cut off keeps what it learned
+          }
+        }
         opts.onProgress?.(results.size + fresh.length, emails.length);
       }
     }),
   );
 
-  const unsure = fresh.filter((c) => c.verdict === "unknown" || c.verdict === "blocked" || c.verdict === "catch_all");
-  const second = await millionVerifier(unsure);
+  const unsure = fresh.filter((c) => (c.verdict === "unknown" || c.verdict === "blocked" || c.verdict === "catch_all") && c.reason !== NOT_IN_TIME);
+  const second = Date.now() < deadline ? await millionVerifier(unsure) : [];
+  const changed = second.filter((c) => c.source === "millionverifier");
   const merged = new Map(fresh.map((c) => [c.email, c]));
   for (const c of second) merged.set(c.email, c);
   for (const c of merged.values()) results.set(c.email, c);
-
-  await Promise.all(
-    [...merged.values()].map((c) =>
-      db.emailCheck
-        .upsert({
-          where: { email: c.email },
-          create: { email: c.email, domain: c.email.split("@")[1], verdict: c.verdict, reason: c.reason, role: c.role, provider: c.provider, source: c.source },
-          update: { verdict: c.verdict, reason: c.reason, role: c.role, provider: c.provider, source: c.source, checkedAt: new Date() },
-        })
-        .catch(() => null),
-    ),
-  );
+  await saveChecks(changed);
   return emails.map((e) => results.get(e)!).filter(Boolean);
 }
