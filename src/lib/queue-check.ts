@@ -54,24 +54,33 @@ async function run(state: QueueCheck) {
     state.total = queued.length;
     state.message = queued.length ? `Checking ${queued.length} queued emails with their mail servers…` : "No queued leads in this campaign.";
     await save(state);
-    for (let i = 0; i < queued.length; i += 40) {
-      const batch = queued.slice(i, i + 40);
-      const checks = await verifyEmails(batch.map((l) => l.email));
-      const byEmail = new Map(checks.map((c) => [c.email, c]));
-      for (const l of batch) {
-        const c = byEmail.get(l.email);
-        if (!c) continue;
-        state.summary[c.verdict] = (state.summary[c.verdict] ?? 0) + 1;
-        if (!keepEmail(c, state.level)) {
-          state.paused++;
-          if (state.dryRun) continue;
-          await pauseCampaignLead(state.campaignId, l.leadId);
-          await db.lead.updateMany({ where: { email: l.email }, data: { emailStatus: c.verdict.toUpperCase() } }).catch(() => null);
-        }
+    // one run over the whole queue: domains are checked in parallel, so a slow (greylisting) server holds up only itself
+    let lastSave = 0;
+    const checks = await verifyEmails(
+      queued.map((l) => l.email),
+      {
+        onProgress: (done) => {
+          state.checked = done;
+          state.message = `Checked ${done} of ${state.total} emails…`;
+          if (Date.now() - lastSave > 5000) {
+            lastSave = Date.now();
+            void save({ ...state });
+          }
+        },
+      },
+    );
+    state.checked = queued.length;
+    const byEmail = new Map(checks.map((c) => [c.email, c]));
+    for (const l of queued) {
+      const c = byEmail.get(l.email);
+      if (!c) continue;
+      state.summary[c.verdict] = (state.summary[c.verdict] ?? 0) + 1;
+      if (!keepEmail(c, state.level)) {
+        state.paused++;
+        if (state.dryRun) continue;
+        await pauseCampaignLead(state.campaignId, l.leadId);
+        await db.lead.updateMany({ where: { email: l.email }, data: { emailStatus: c.verdict.toUpperCase() } }).catch(() => null);
       }
-      state.checked += batch.length;
-      state.message = `Checked ${state.checked} of ${state.total}; ${state.paused} ${state.dryRun ? "would be paused" : "paused"} so far.`;
-      await save(state);
     }
     state.status = "done";
     state.message = state.dryRun

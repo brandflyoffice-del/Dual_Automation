@@ -284,7 +284,10 @@ const FRESH_DAYS: Record<Verdict, number> = { ok: 21, invalid: 60, disposable: 3
  * Verdict for every address (cached in email_checks: a confirmed result is reused for weeks, an uncertain one for a day).
  * Domains are checked in parallel (default 6), all addresses of one domain in one SMTP session.
  */
-export async function verifyEmails(input: string[], opts: { concurrency?: number; useCache?: boolean } = {}): Promise<EmailCheck[]> {
+export async function verifyEmails(
+  input: string[],
+  opts: { concurrency?: number; useCache?: boolean; onProgress?: (done: number, total: number) => void } = {},
+): Promise<EmailCheck[]> {
   const emails = [...new Set(input.map((e) => String(e).trim().toLowerCase()).filter(Boolean))].slice(0, 1000);
   const results = new Map<string, EmailCheck>();
   for (const e of emails) if (!SYNTAX.test(e)) results.set(e, { email: e, verdict: "invalid", reason: "not a valid email address", role: false, provider: "", source: "smtp" });
@@ -310,6 +313,7 @@ export async function verifyEmails(input: string[], opts: { concurrency?: number
         const [domain, list] = domains[next++];
         // at most 15 people per session (servers cut long sessions); the probes ride along in each one
         for (let k = 0; k < list.length; k += 15) fresh.push(...(await checkDomain(domain, list.slice(k, k + 15))));
+        opts.onProgress?.(results.size + fresh.length, emails.length);
       }
     }),
   );
