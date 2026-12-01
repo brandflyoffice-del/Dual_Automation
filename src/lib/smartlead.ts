@@ -260,7 +260,8 @@ export async function campaignLeads(campaignId: string): Promise<SlCampaignLead[
     const r = await sl<{ data?: { status?: string; lead?: { id?: number | string; email?: string } }[] }>("GET", `/campaigns/${campaignId}/leads?offset=${offset}&limit=100`);
     const rows = r.data ?? [];
     for (const x of rows) if (x.lead?.id && x.lead.email) out.push({ leadId: String(x.lead.id), email: String(x.lead.email).toLowerCase(), status: String(x.status ?? "") });
-    if (rows.length < 100) break;
+    // after a lead is deleted Smartlead can return a short page in the middle of the list, so only an empty page ends it
+    if (rows.length === 0) break;
   }
   return out;
 }
