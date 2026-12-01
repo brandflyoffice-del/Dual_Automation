@@ -98,9 +98,16 @@ function smtpSession(host: string, rcpts: string[], helo: string, from: string):
     let i = 0;
     let greeting: Reply | undefined;
     let finished = false;
+    // Hard limit: Microsoft "tarpits" unknown IPs (sends its greeting a few bytes at a time), so the idle timeout alone
+    // never fires and one session could hang for minutes.
+    const deadline = setTimeout(() => {
+      const partial = buf.replace(/\s+/g, " ").trim().slice(0, 80);
+      finish(`${host} stalled for 40 s at step ${step}${partial ? ` (sent only "${partial}")` : ""}: the server is slowing down checks from our IP`);
+    }, Number(process.env.VERIFY_SESSION_MS ?? 40_000));
     const finish = (error?: string) => {
       if (finished) return;
       finished = true;
+      clearTimeout(deadline);
       try { s.write("QUIT\r\n"); } catch { /* closed */ }
       s.destroy();
       resolve({ replies, error, greeting });
@@ -232,7 +239,8 @@ async function checkDomain(domain: string, emails: string[]): Promise<EmailCheck
       });
       if (last.replies.size) break; // this server answered; others would say the same
     }
-    if ([...last.replies.values()].some((r) => classify(r) === "blocked") && BIG.has(provider)) blockedProviders.add(provider);
+    const refused = [...last.replies.values()].some((r) => classify(r) === "blocked") || /stalled/.test(last.error ?? "");
+    if (refused && BIG.has(provider)) blockedProviders.add(provider);
     const temp = [...last.replies.values()].some((r) => classify(r) === "temp");
     if (!temp || attempt === 1) break;
     await sleep(Number(process.env.VERIFY_GREYLIST_WAIT_MS ?? 360_000)); // greylisting (Postgrey waits 300 s): retry once, same IP and sender
