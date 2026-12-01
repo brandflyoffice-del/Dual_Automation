@@ -361,7 +361,8 @@ export async function checkerHealth() {
   return { dns: mx ? `ok (${mx.length} MX, ${dnsMs} ms)` : "FAILED (DNS servers 1.1.1.1 / 8.8.8.8 not reachable)", port25: banner, port25Ms: Date.now() - t1, helo, from };
 }
 
-const FRESH_DAYS: Record<Verdict, number> = { ok: 21, invalid: 60, disposable: 365, catch_all: 21, unknown: 1, blocked: 1 };
+// only definite answers are reused; "unknown" / "blocked" are usually our side (throttling) and are asked again
+const FRESH_DAYS: Record<Verdict, number> = { ok: 21, invalid: 60, disposable: 365, catch_all: 21, unknown: 0, blocked: 0 };
 
 const NOT_IN_TIME = "not checked in time (the check has a time limit); it is checked again next time";
 
