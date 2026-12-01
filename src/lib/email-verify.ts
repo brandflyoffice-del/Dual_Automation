@@ -278,6 +278,24 @@ async function millionVerifier(list: EmailCheck[]): Promise<EmailCheck[]> {
   return out;
 }
 
+/** Can this server check mailboxes? DNS (MX of gmail.com) and an outbound port-25 connection to Google's mail server. */
+export async function checkerHealth() {
+  const t0 = Date.now();
+  const mx = await mxHosts("gmail.com").catch(() => null);
+  const dnsMs = Date.now() - t0;
+  const host = mx?.[0] ?? "gmail-smtp-in.l.google.com";
+  const t1 = Date.now();
+  const banner = await new Promise<string>((resolve) => {
+    const s = net.connect({ host, port: 25, family: 4 });
+    s.setTimeout(10_000);
+    s.once("data", (b) => { resolve(String(b).slice(0, 80).trim()); s.destroy(); });
+    s.once("timeout", () => { resolve("TIMEOUT (outbound port 25 looks blocked)"); s.destroy(); });
+    s.once("error", (e) => resolve("ERROR " + ((e as { code?: string }).code ?? String(e))));
+  });
+  const { helo, from } = await smtpIdentity();
+  return { dns: mx ? `ok (${mx.length} MX, ${dnsMs} ms)` : "FAILED (DNS servers 1.1.1.1 / 8.8.8.8 not reachable)", port25: banner, port25Ms: Date.now() - t1, helo, from };
+}
+
 const FRESH_DAYS: Record<Verdict, number> = { ok: 21, invalid: 60, disposable: 365, catch_all: 21, unknown: 1, blocked: 1 };
 
 /**

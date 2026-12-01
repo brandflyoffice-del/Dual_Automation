@@ -1,8 +1,13 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { keepEmail, verifyEmails, type BounceLevel } from "@/lib/email-verify";
+import { checkerHealth, keepEmail, verifyEmails, type BounceLevel } from "@/lib/email-verify";
 
 export const dynamic = "force-dynamic";
+
+// GET: can this server run the check at all? (DNS lookup + one port-25 connection to Gmail's mail server, ~10 s max)
+export async function GET() {
+  return NextResponse.json(await checkerHealth(), { headers: { "cache-control": "no-store" } });
+}
 
 const schema = z.object({
   emails: z.array(z.string().trim().max(254)).min(1).max(300),
