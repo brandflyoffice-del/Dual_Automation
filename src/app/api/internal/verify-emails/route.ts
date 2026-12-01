@@ -18,7 +18,8 @@ export async function POST(req: Request) {
   const parsed = schema.safeParse(await req.json().catch(() => null));
   if (!parsed.success) return NextResponse.json({ error: "send {emails: [...], level: 1|2|3}" }, { status: 400 });
   const level = parsed.data.level as BounceLevel;
-  const results = await verifyEmails(parsed.data.emails);
+  // n8n waits up to 10 min: 6 min for our own check, the rest for the optional MillionVerifier step
+  const results = await verifyEmails(parsed.data.emails, { budgetMs: 6 * 60_000 });
   const summary: Record<string, number> = {};
   for (const r of results) summary[r.verdict] = (summary[r.verdict] ?? 0) + 1;
   return NextResponse.json({

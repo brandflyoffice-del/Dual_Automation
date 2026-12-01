@@ -305,7 +305,11 @@ async function millionVerifier(list: EmailCheck[]): Promise<EmailCheck[]> {
   const key = await integrationValue("MILLIONVERIFIER_API_KEY").catch(() => "");
   if (!key) return list;
   const out: EmailCheck[] = [];
-  for (const c of list) {
+  // 10 at a time: it is an HTTPS API (no port 25), so it covers a whole launch in a minute or two
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(10, list.length) }, async () => { while (next < list.length) await one(list[next++]); }));
+  return out;
+  async function one(c: EmailCheck) {
     try {
       const r = await fetch(`https://api.millionverifier.com/api/v3/?api=${encodeURIComponent(key)}&email=${encodeURIComponent(c.email)}&timeout=20`, {
         signal: AbortSignal.timeout(30_000),
@@ -321,7 +325,6 @@ async function millionVerifier(list: EmailCheck[]): Promise<EmailCheck[]> {
       out.push(c);
     }
   }
-  return out;
 }
 
 /** n quick port-25 connections in a row (gap ms apart): shows whether the host throttles outbound mail connections. */
@@ -434,8 +437,9 @@ export async function verifyEmails(
     }),
   );
 
-  const unsure = fresh.filter((c) => (c.verdict === "unknown" || c.verdict === "blocked" || c.verdict === "catch_all") && c.reason !== NOT_IN_TIME);
-  const second = Date.now() < deadline ? await millionVerifier(unsure) : [];
+  // with a MillionVerifier key, everything our own check could not settle (including the ones it had no time for) goes there
+  const unsure = fresh.filter((c) => c.verdict === "unknown" || c.verdict === "blocked" || c.verdict === "catch_all");
+  const second = await millionVerifier(unsure);
   const changed = second.filter((c) => c.source === "millionverifier");
   const merged = new Map(fresh.map((c) => [c.email, c]));
   for (const c of second) merged.set(c.email, c);
