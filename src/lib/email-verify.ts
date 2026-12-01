@@ -168,9 +168,11 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 // Politeness, so the server IP does not get listed for probing: a gap between new connections, at most 3 sessions at a
 // time per big provider (Google, Microsoft, gateways) and 1 per other mail server, and a provider that answers 5.7.x is
 // left alone for 6 hours. (One session at a time for all of Microsoft made a 200-lead check take over an hour.)
+// The hosting company (Hostinger VPS) lets the server open only about 5 port-25 connections a minute and silently
+// swallows the rest (measured 2026-12-01: 5 answered, the next ones hung), so new connections are spaced 12.5 s apart.
 let nextSlot = 0;
 async function pace() {
-  const gap = Number(process.env.VERIFY_GAP_MS ?? 1000);
+  const gap = Number(process.env.VERIFY_GAP_MS ?? 12_500);
   const at = Math.max(Date.now(), nextSlot);
   nextSlot = at + gap;
   if (at > Date.now()) await sleep(at - Date.now());
