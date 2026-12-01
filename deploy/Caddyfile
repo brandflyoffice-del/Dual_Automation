@@ -21,3 +21,10 @@
 	encode zstd gzip
 	reverse_proxy n8n:5678
 }
+
+# Brandfly (brandflystudio.com): a separate project on the same server (/opt/brandfly, served on port 8080).
+# Every deploy copies this file over /opt/fenebris/Caddyfile, so this block must stay here or the site goes down.
+brandflystudio.com, www.brandflystudio.com {
+	encode zstd gzip
+	reverse_proxy 172.18.0.1:8080
+}
