@@ -176,11 +176,25 @@ async function pace() {
   if (at > Date.now()) await sleep(at - Date.now());
 }
 const slots = new Map<string, { busy: number; waiting: (() => void)[] }>();
-async function withLock<T>(k: string, fn: () => Promise<T>): Promise<T> {
+class LateError extends Error {}
+/** Runs fn when a session slot for k is free; throws LateError if the slot is not free before the deadline. */
+async function withLock<T>(k: string, fn: () => Promise<T>, deadline = Infinity): Promise<T> {
   const cap = BIG.has(k) ? Number(process.env.VERIFY_PROVIDER_SESSIONS ?? 3) : 1;
   const s = slots.get(k) ?? { busy: 0, waiting: [] };
   slots.set(k, s);
-  if (s.busy >= cap) await new Promise<void>((r) => s.waiting.push(r));
+  if (s.busy >= cap) {
+    let wake!: () => void;
+    const turn = new Promise<void>((r) => (wake = r));
+    s.waiting.push(wake);
+    const left = deadline - Date.now() - 45_000;
+    const late = Number.isFinite(left) ? new Promise<"late">((r) => setTimeout(() => r("late"), Math.max(0, left))) : null;
+    if ((await (late ? Promise.race([turn, late]) : turn)) === "late") {
+      const i = s.waiting.indexOf(wake);
+      if (i >= 0) s.waiting.splice(i, 1);
+      else s.waiting.shift()?.(); // our turn came at the same moment: pass it on
+      throw new LateError();
+    }
+  }
   s.busy++;
   try {
     return await fn();
@@ -241,7 +255,7 @@ async function checkDomain(domain: string, emails: string[], deadline: number): 
       last = await withLock(BIG.has(provider) ? provider : host, async () => {
         await pace();
         return smtpSession(host, [...emails, ...probes], helo, from);
-      });
+      }, deadline);
       answered = host;
       if (last.replies.size) break; // this server answered; others would say the same
     }
@@ -265,7 +279,7 @@ async function checkDomain(domain: string, emails: string[], deadline: number): 
     const again = await withLock(BIG.has(provider) ? provider : answered, async () => {
       await pace();
       return smtpSession(answered, probes, helo, from);
-    });
+    }, deadline).catch(() => ({ replies: new Map<string, Reply>(), error: "no slot in time" }));
     probeReplies = decisive(again.replies);
     probeNote = [...again.replies.values()].map((r) => r.text.slice(0, 60)).join(" / ") || again.error || probeNote;
     for (const p of probes) if (again.replies.has(p)) last.replies.set(p, again.replies.get(p)!);
@@ -384,7 +398,11 @@ export async function verifyEmails(
         } else {
           // at most 15 people per session (servers cut long sessions); the probes ride along in each one
           for (let k = 0; k < list.length; k += 15) {
-            const got = await checkDomain(domain, list.slice(k, k + 15), deadline);
+            const part = list.slice(k, k + 15);
+            const got = await checkDomain(domain, part, deadline).catch((e) => {
+              if (!(e instanceof LateError)) throw e;
+              return part.map((email): EmailCheck => ({ email, verdict: "unknown", reason: NOT_IN_TIME, role: ROLE.has(email.split("@")[0]), provider: "", source: "smtp" }));
+            });
             fresh.push(...got);
             await saveChecks(got); // saved as it goes, so a long run that is cut off keeps what it learned
           }
