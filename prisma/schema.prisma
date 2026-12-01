@@ -170,6 +170,22 @@ model LaunchRun {
   @@map("launch_runs")
 }
 
+/// Result of the free mailbox check (src/lib/email-verify.ts), reused so an address is not checked again for a while.
+/// verdict: ok | invalid | catch_all | unknown | blocked | disposable
+model EmailCheck {
+  email     String   @id
+  domain    String
+  verdict   String
+  reason    String   @default("")
+  role      Boolean  @default(false)
+  provider  String   @default("")
+  source    String   @default("smtp") // smtp | millionverifier
+  checkedAt DateTime @default(now()) @map("checked_at") @db.Timestamptz
+
+  @@index([domain])
+  @@map("email_checks")
+}
+
 /// Sending mailboxes: SMTP for in-thread answers, IMAP for the live reply watch. Passwords are AES-GCM encrypted
 /// (key from AUTH_SECRET / WEBHOOK_SECRET). Added from the dashboard or synced from Smartlead.
 model Mailbox {

@@ -38,6 +38,7 @@ const schema = z
     excludeNote: z.string().trim().max(120).optional(),
     name: z.string().trim().max(80).optional(),
     emailType: z.enum(["work", "any"]).optional(),
+    bounceLevel: z.union([z.literal(1), z.literal(2), z.literal(3)]).optional(), // Launch "Bounce protection" (n8n default 3)
     maxPerCompany: z.number().int().min(1).max(5).optional(),
     limit: z.number().int().min(5).max(200).default(40),
     provider: z.enum(["ai-ark", "apify"]).default("ai-ark"),

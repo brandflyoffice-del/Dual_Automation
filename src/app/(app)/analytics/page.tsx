@@ -12,6 +12,7 @@ import { cn, formatPct, safePct } from "@/lib/utils";
 import { config } from "@/lib/config";
 import { AddMailbox, CampaignSendingButton, SendingSwitch, SyncMailboxes, ToolLinks, WarmupButton } from "@/components/analytics/controls";
 import { MailboxBoard } from "@/components/analytics/mailbox-board";
+import { QueueCheck } from "@/components/analytics/queue-check";
 
 export const dynamic = "force-dynamic";
 
@@ -340,6 +341,7 @@ export default async function AnalyticsPage({ searchParams }: { searchParams: Pr
           <MailboxBoard />
         </div>
       )}
+      {configured && stats.length > 0 && <QueueCheck campaigns={stats.map((c) => ({ id: c.id, name: c.name, queued: c.leads.notStarted }))} />}
     </>
   );
 }

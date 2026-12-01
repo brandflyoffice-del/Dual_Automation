@@ -10,7 +10,7 @@
 - **ONE n8n workflow** (`Fenebris_Outreach_Autopilot`). Do not split it.
 - Real code only; no mock UI. Say plainly what is verified and what is not.
 - Never print or commit secrets: `.env`, `n8n/config.local.json`, `n8n/credentials/*.local.json`.
-- Never email or start campaigns with the three real leads (names are in the Smartlead campaigns 4238486 / 4238487, not repeated here because the repo may be public); never start Smartlead campaigns `4238486` / `4238487`. Smartlead's own AI auto-reply stays **off**.
+- Never email or start campaigns with the three real leads (names are in the Smartlead campaigns 4238486 / 4238487, not repeated here because the repo may be public); never start Smartlead campaign `4238487` (`4238486` was started by the user on 2026-11-28 with its two protected leads paused; never resume those two). Smartlead's own AI auto-reply stays **off**.
 - Do not disturb other workflows on the shared n8n container `n8nangravtity-n8n-1`.
 - Do not run `db:seed` / `db:reset` against the live DB (seed data is fictional).
 

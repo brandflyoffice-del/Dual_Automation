@@ -132,6 +132,11 @@ export async function testIntegration(key: IntegrationKey, value?: string): Prom
       const d = (r.body as { data?: { email?: string } } | null)?.data;
       return r.status === 200 ? { ok: true, detail: `Connected${d?.email ? ` as ${d.email}` : ""}` } : { ok: false, detail: "Cal.com rejected this key" };
     }
+    if (key === "MILLIONVERIFIER_API_KEY") {
+      const r = await call(`https://api.millionverifier.com/api/v3/credits?api=${encodeURIComponent(v)}`);
+      const d = r.body as { credits?: number; error?: string } | null;
+      return r.status === 200 && d && typeof d.credits === "number" ? { ok: true, detail: `Connected: ${d.credits.toLocaleString("en-US")} credits left` } : { ok: false, detail: "MillionVerifier rejected this key" };
+    }
     return { ok: true, detail: "Saved. It is checked on the next launch." };
   } catch {
     return { ok: false, detail: "Could not reach the service. Try again in a minute." };

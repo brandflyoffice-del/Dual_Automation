@@ -11,7 +11,8 @@ export type IntegrationKey =
   | "AI_ARK_API_KEY"
   | "CAL_API_KEY"
   | "PAGESPEED_API_KEY"
-  | "EMAIL_VALIDATION_API_KEY";
+  | "EMAIL_VALIDATION_API_KEY"
+  | "MILLIONVERIFIER_API_KEY";
 
 export type IntegrationField = {
   key: IntegrationKey;
@@ -100,6 +101,17 @@ export const INTEGRATION_FIELDS: IntegrationField[] = [
     link: "https://app.abstractapi.com/api/email-validation/tester",
     secret: true,
     testable: false,
+    optional: true,
+  },
+  {
+    key: "MILLIONVERIFIER_API_KEY",
+    service: "MillionVerifier",
+    label: "MillionVerifier API key",
+    use: "Second opinion on emails our own free check cannot confirm (catch-all, no answer). Optional: without it those follow the bounce level.",
+    where: "app.millionverifier.com > API > API key",
+    link: "https://app.millionverifier.com/api",
+    secret: true,
+    testable: true,
     optional: true,
   },
   {

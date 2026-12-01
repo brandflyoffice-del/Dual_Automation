@@ -251,6 +251,25 @@ export type SlMessage = {
   step: number | null;
 };
 
+export type SlCampaignLead = { leadId: string; email: string; status: string };
+
+/** Every lead of a campaign with its campaign status (STARTED = queued, nothing sent yet; INPROGRESS, PAUSED, …). */
+export async function campaignLeads(campaignId: string): Promise<SlCampaignLead[]> {
+  const out: SlCampaignLead[] = [];
+  for (let offset = 0; offset < 20_000; offset += 100) {
+    const r = await sl<{ data?: { status?: string; lead?: { id?: number | string; email?: string } }[] }>("GET", `/campaigns/${campaignId}/leads?offset=${offset}&limit=100`);
+    const rows = r.data ?? [];
+    for (const x of rows) if (x.lead?.id && x.lead.email) out.push({ leadId: String(x.lead.id), email: String(x.lead.email).toLowerCase(), status: String(x.status ?? "") });
+    if (rows.length < 100) break;
+  }
+  return out;
+}
+
+/** Stops one lead in one campaign (it gets no further email); reversible with resume in Smartlead. */
+export async function pauseCampaignLead(campaignId: string, leadId: string): Promise<void> {
+  await sl("POST", `/campaigns/${campaignId}/leads/${leadId}/pause`);
+}
+
 export async function leadIdByEmail(email: string): Promise<string | null> {
   return cached(`leadid:${email.toLowerCase()}`, 300_000, async () => {
     try {

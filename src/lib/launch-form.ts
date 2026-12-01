@@ -17,6 +17,8 @@ export type LaunchFormState = {
   employees: string[];
   revenue: "small" | "icp" | "any";
   emailType: "work" | "any";
+  /** Launch "Bounce protection": 3 strict, 2 balanced, 1 loose */
+  bounceLevel: 1 | 2 | 3;
   maxPerCompany: number;
   limit: number;
   extraTitles: string;
@@ -46,6 +48,7 @@ export function readLaunchForm(v: unknown): Partial<LaunchFormState> | null {
   out.employees = strs(o.employees, 12);
   if (o.revenue === "small" || o.revenue === "icp" || o.revenue === "any") out.revenue = o.revenue;
   if (o.emailType === "work" || o.emailType === "any") out.emailType = o.emailType;
+  if (o.bounceLevel === 1 || o.bounceLevel === 2 || o.bounceLevel === 3) out.bounceLevel = o.bounceLevel;
   if (typeof o.maxPerCompany === "number") out.maxPerCompany = Math.min(5, Math.max(1, Math.round(o.maxPerCompany)));
   if (typeof o.limit === "number") out.limit = Math.min(200, Math.max(5, Math.round(o.limit)));
   for (const k of ["extraTitles", "excludeNote", "keyword", "name"] as const) if (typeof o[k] === "string") out[k] = (o[k] as string).slice(0, 400);

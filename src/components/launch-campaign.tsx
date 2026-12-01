@@ -158,10 +158,29 @@ type LaunchDefaults = {
   revenue?: "small" | "icp" | "any";
   industryMap?: Record<string, string | null>;
   emailType: "work" | "any";
+  bounceLevel?: 1 | 2 | 3;
   maxPerCompany: number;
   limit: number;
 };
 const DEFAULTS_KEY = "fenebris.launchDefaults";
+/** Launch "Bounce protection" (the check runs in src/lib/email-verify.ts). Figures: the first 100 campaign emails, 2026-11-30. */
+const BOUNCE_LEVELS: Record<1 | 2 | 3, { title: string; detail: string; expect: string }> = {
+  3: {
+    title: "Level 3 · Strict (recommended)",
+    detail: "Only emails whose mail server confirmed the mailbox exists. Catch-all companies, servers that did not answer and every doubtful address are left out.",
+    expect: "Expected bounce rate under 5% (in our test: 0 bounces out of 23). Fewest leads pass.",
+  },
+  2: {
+    title: "Level 2 · Balanced",
+    detail: "Confirmed mailboxes plus catch-all companies (their server accepts every address, so nobody can confirm the person). Dead addresses and servers that did not answer are removed.",
+    expect: "Expected bounce rate about 5–8% (in our test: 3 out of 48). More leads pass.",
+  },
+  1: {
+    title: "Level 1 · Loose",
+    detail: "Removes only addresses the mail server said do not exist, domains with no mail server and throwaway inboxes. Everything else goes out.",
+    expect: "Expected bounce rate about 10–15% (in our test: 12 out of 89). Most leads pass, but it can hurt the mailboxes' reputation.",
+  },
+};
 type LaunchRunRef = { id: string; form?: unknown };
 type FixEntry = { el: RefObject<HTMLButtonElement | null>; run: (r: LaunchRunRef) => void };
 const FIXERS = new Set<FixEntry>();
@@ -207,6 +226,7 @@ export function LaunchCampaign({ className, compact = false }: { className?: str
   const [revenue, setRevenue] = useState<"small" | "icp" | "any">("icp");
   const anyRevenue = revenue === "any";
   const [emailType, setEmailType] = useState<"work" | "any">("work");
+  const [bounceLevel, setBounceLevel] = useState<1 | 2 | 3>(3);
   const [maxPerCompany, setMaxPerCompany] = useState(2);
   const [limit, setLimit] = useState(40);
   const [keyword, setKeyword] = useState("");
@@ -399,6 +419,7 @@ export function LaunchCampaign({ className, compact = false }: { className?: str
     setEmployees(arr(d.employees, DEFAULT_EMPLOYEE_RANGES));
     setRevenue(d.revenue === "small" || d.revenue === "any" || d.revenue === "icp" ? d.revenue : d.anyRevenue === true ? "any" : "icp");
     setEmailType(d.emailType === "any" ? "any" : "work");
+    setBounceLevel(d.bounceLevel === 1 || d.bounceLevel === 2 ? d.bounceLevel : 3);
     setMaxPerCompany(Number.isFinite(d.maxPerCompany) && d.maxPerCompany! >= 1 ? d.maxPerCompany! : 2);
     setLimit(Number.isFinite(d.limit) && d.limit! >= 1 ? d.limit! : 40);
   }
@@ -406,7 +427,7 @@ export function LaunchCampaign({ className, compact = false }: { className?: str
   /** The filters as one object (saved with the launch run and sent to "Fix filters with AI"). */
   function buildForm(map: Record<string, string | null> = industryMap): LaunchFormState {
     return {
-      provider, lineId, sub, campaignId, campaignLock, places, core, custom, industryMap: map, roles, employees, revenue, emailType,
+      provider, lineId, sub, campaignId, campaignLock, places, core, custom, industryMap: map, roles, employees, revenue, emailType, bounceLevel,
       maxPerCompany, limit, extraTitles, excludeNote, keyword, name,
     };
   }
@@ -428,6 +449,7 @@ export function LaunchCampaign({ className, compact = false }: { className?: str
     if (f.employees?.length) setEmployees(f.employees);
     if (f.revenue) setRevenue(f.revenue);
     if (f.emailType) setEmailType(f.emailType);
+    if (f.bounceLevel) setBounceLevel(f.bounceLevel);
     if (f.maxPerCompany) setMaxPerCompany(f.maxPerCompany);
     if (f.limit) setLimit(f.limit);
     setExtraTitles(f.extraTitles ?? "");
@@ -500,7 +522,7 @@ export function LaunchCampaign({ className, compact = false }: { className?: str
   }, []);
 
   function saveDefaults() {
-    const d: LaunchDefaults = { lineId, places, core, custom, industryMap, roles, employees, anyRevenue, revenue, emailType, maxPerCompany, limit };
+    const d: LaunchDefaults = { lineId, places, core, custom, industryMap, roles, employees, anyRevenue, revenue, emailType, bounceLevel, maxPerCompany, limit };
     try {
       window.localStorage.setItem(DEFAULTS_KEY, JSON.stringify(d));
       toast.success("Saved as your default", { description: "Launch opens with these filters next time. Reset brings them back." });
@@ -543,8 +565,9 @@ export function LaunchCampaign({ className, compact = false }: { className?: str
       { label: "Roles", value: `${roles.length} decision-maker ${roles.length === 1 ? "role" : "roles"}${extraTitles.trim() ? " + extra titles" : ""}` },
       { label: "Company size", value: sizes.length ? `${lo.toLocaleString()}–${hi.toLocaleString()} people · ${revenue === "any" ? "any revenue" : revenue === "small" ? "under $100k revenue" : "$100k–$10M"}` : "—" },
       { label: "Leads", value: `Up to ${limit} · max ${maxPerCompany}/company · ${emailType === "work" ? "work email" : "work or personal"}` },
+      { label: "Bounce protection", value: BOUNCE_LEVELS[bounceLevel].title },
     ];
-  }, [places, core, custom, employees, revenue, sub, line, campaignId, roles, extraTitles, limit, maxPerCompany, emailType]);
+  }, [places, core, custom, employees, revenue, sub, line, campaignId, roles, extraTitles, limit, maxPerCompany, emailType, bounceLevel]);
 
   async function run() {
     if (!ready || busy) return;
@@ -584,6 +607,7 @@ export function LaunchCampaign({ className, compact = false }: { className?: str
           service: line ? LINE_SERVICE[line.id] ?? null : null,
           keyword: keyword.trim(),
           emailType,
+          bounceLevel,
           maxPerCompany,
           limit,
           campaignId,
@@ -1000,6 +1024,28 @@ export function LaunchCampaign({ className, compact = false }: { className?: str
                     onChange={setEmailType}
                   />
                 </Field>
+              </div>
+
+              <div className="rounded-lg border border-border p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <Label className="text-[13px]">Bounce protection</Label>
+                  <div className="w-full sm:w-72">
+                    <Segmented
+                      value={bounceLevel}
+                      options={([3, 2, 1] as const).map((n) => ({ value: n, label: `Level ${n}` }))}
+                      onChange={(v) => setBounceLevel(v === 1 || v === 2 ? v : 3)}
+                    />
+                  </div>
+                </div>
+                <div className={cn("mt-2.5 rounded-md px-3 py-2 text-[12px] leading-relaxed", bounceLevel === 3 ? "bg-emerald/[0.07]" : bounceLevel === 2 ? "bg-amber-500/[0.08]" : "bg-rose-500/[0.07]")}>
+                  <p className="font-semibold text-foreground">{BOUNCE_LEVELS[bounceLevel].title}</p>
+                  <p className="mt-0.5 text-muted-foreground">{BOUNCE_LEVELS[bounceLevel].detail}</p>
+                  <p className="mt-1 font-medium text-foreground">{BOUNCE_LEVELS[bounceLevel].expect}</p>
+                </div>
+                <p className="mt-2 text-[11px] text-muted-foreground">
+                  Every email is checked with its company&apos;s mail server before the AI writes to it (no email is sent by the check).
+                  Fewer people pass at a stricter level, so launch a few more leads than you need.
+                </p>
               </div>
 
               <div className="rounded-lg border border-border">

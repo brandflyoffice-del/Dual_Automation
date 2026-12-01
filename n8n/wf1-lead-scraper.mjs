@@ -16,7 +16,7 @@ export function buildWorkflow1() {
 
   sticky(
     w,
-    "## Fenebris_01 — Lead Scraper & AI Enrichment\n**Email-only.** Dashboard chooses AI Ark or Apify. Same ICP filter, dedupe, site/PageSpeed audit, LLM qualification ($1,000+ gate) and Smartlead push either way.\n\nAI Ark: people search → BounceBan verified email (export/single). Apify: actor b2bsearch/b2b-leads-finder (live email at the current company; phones off). Abstract runs only if a lead is not pre-verified.\n\nTrigger: dashboard **Launch campaign** only. No daily auto-launch.\n\nEnv: AI_ARK_API_KEY, APIFY_TOKEN, EMAIL_VALIDATION_API_KEY, PAGESPEED_API_KEY, OPENAI_API_KEY, OPENAI_MODEL, SMARTLEAD_API_KEY, SMARTLEAD_CAMPAIGN_ID, BOOKING_LINK, SENDER_NAME, CASE_STUDIES, DASHBOARD_URL, DASHBOARD_WEBHOOK_SECRET.",
+    "## Fenebris_01 — Lead Scraper & AI Enrichment\n**Email-only.** Dashboard chooses AI Ark or Apify. Same ICP filter, dedupe, site/PageSpeed audit, LLM qualification ($1,000+ gate) and Smartlead push either way.\n\nAI Ark: people search → BounceBan verified email (export/single). Apify: actor b2bsearch/b2b-leads-finder (live email at the current company; phones off). Every email gets a mailbox check in the dashboard (/api/internal/verify-emails); the Launch bounce level decides which ones go on.\n\nTrigger: dashboard **Launch campaign** only. No daily auto-launch.\n\nEnv: AI_ARK_API_KEY, APIFY_TOKEN, EMAIL_VALIDATION_API_KEY, PAGESPEED_API_KEY, OPENAI_API_KEY, OPENAI_MODEL, SMARTLEAD_API_KEY, SMARTLEAD_CAMPAIGN_ID, BOOKING_LINK, SENDER_NAME, CASE_STUDIES, DASHBOARD_URL, DASHBOARD_WEBHOOK_SECRET.",
     [0, -2],
     [760, 190],
   );
@@ -193,6 +193,8 @@ return [{ json: { aiArkSearch, apifyInput, ctx: {
   region: regionsSel.join(','), industry: industriesSel.join(','), service: body.service || null, keyword, limit,
   source: 'dashboard', provider, regionsSel, industriesSel, roles, sizeMin, sizeMax, maxPerCompany,
   emailType: body.emailType === 'any' ? 'any' : 'work',
+  // Launch "Bounce protection": 3 = only mailboxes the server confirmed, 2 = also catch-all domains, 1 = drop only dead ones
+  bounceLevel: [1, 2, 3].includes(Number(body.bounceLevel)) ? Number(body.bounceLevel) : 3,
   extraTitles: String(body.extraTitles || '').split(/[,;\n]/).map(s => s.trim()).filter(Boolean).slice(0, 20),
   name: String(body.name || '').slice(0, 80),
   offering: String(body.offering || '').slice(0, 80),
@@ -465,27 +467,39 @@ return $('Normalize + ICP Hard Filter').all().filter(i => !existing.has(i.json.e
   );
 
   /* ── 2. email verification ── */
-  http(w, "Abstract: Validate Email", [10, 0], {
-    method: "GET",
-    url: "https://emailvalidation.abstractapi.com/v1/",
-    query: { api_key: `={{ ${keyExpr("EMAIL_VALIDATION_API_KEY")} }}`, email: "={{ $json.email }}" },
-    timeout: 30000,
-    batching: [3, 1100],
+  // Every lead (Apify and AI Ark) gets a real mailbox check before the AI writes to it: Apify's emails are "on record,
+  // not verified at run time" and 22 of the first 100 sent bounced (2026-11-30). The dashboard runs the SMTP check (n8n
+  // Code nodes cannot open port 25) and answers per email: ok / invalid / catch_all / unknown / blocked / disposable.
+  http(w, "Dashboard: Verify Emails", [10, 0], {
+    url: "={{ $env.DASHBOARD_URL }}/api/internal/verify-emails",
+    headers: { "x-fenebris-secret": "={{ $env.DASHBOARD_WEBHOOK_SECRET }}" },
+    json: "={{ JSON.stringify({ emails: $('Drop Existing Leads').all().map(i => i.json.email), level: $('Build ICP Query').first().json.ctx.bounceLevel || 3 }) }}",
+    timeout: 600000,
   });
+  w.nodes.find((n) => n.name === "Dashboard: Verify Emails").executeOnce = true;
   code(
     w,
-    "Pass Only Valid Emails",
+    "Verified Emails",
     [11, 0],
-    String.raw`
-const src = $('Drop Existing Leads').all();
+    REPORT_JS + String.raw`
+const ctx = $('Build ICP Query').first().json.ctx;
+const leads = $('Drop Existing Leads').all();
+const res = $input.first().json || {};
+if (!Array.isArray(res.results)) {
+  const why = String((res.error && (res.error.message || res.error)) || 'no answer').slice(0, 140);
+  await reportRun(this.helpers, ctx.runId, 'failed', 'The email check did not answer (' + why + '). Nothing was added to Smartlead; launch again in a few minutes.');
+  return [];
+}
+const by = Object.fromEntries(res.results.map(r => [String(r.email).toLowerCase(), r]));
 const out = [];
-$input.all().forEach((it, i) => {
-  const deliverable = String(it.json.deliverability || '').toUpperCase() === 'DELIVERABLE';
-  const disposable = !!(it.json.is_disposable_email && it.json.is_disposable_email.value);
-  if (deliverable && !disposable) {
-    out.push({ json: { ...src[i].json, emailStatus: 'VALID', validationScore: it.json.quality_score || null } });
-  }
-});
+for (const it of leads) {
+  const r = by[String(it.json.email || '').toLowerCase()];
+  if (r && r.keep) out.push({ json: { ...it.json, emailStatus: 'VALID', emailCheck: r.verdict, emailCheckReason: r.reason } });
+}
+if (!out.length) {
+  const counts = Object.entries(res.summary || {}).map(([k, v]) => v + ' ' + k.replace('_', '-')).join(', ');
+  await reportRun(this.helpers, ctx.runId, 'stopped', 'No email passed the bounce check (level ' + (ctx.bounceLevel || 3) + '): ' + counts + '. Launch again with more leads, or pick a lower bounce level.');
+}
 return out;
 `,
   );
@@ -849,32 +863,6 @@ return [{ json: { event: 'batch_finished', ingest: false, data: { runId: ctx.run
   );
   dashboardNotify(w, "Dashboard: Batch Finished", [24, 0], "={{ JSON.stringify($json) }}");
 
-  ifNode(w, "AI Ark Already Verified?", [10.5, 0], "={{ $json.preverified === true }}");
-  // Drops a lead whose email domain cannot receive mail: the domain no longer exists, has no mail server, or publishes a
-  // "null MX" that refuses all mail. Those emails would bounce and hurt the warming mailboxes (Apify's "VALID" can be
-  // stale). One DNS-over-HTTPS lookup per domain; a failed lookup keeps the lead (our network, not their domain).
-  code(
-    w,
-    "Keep Preverified Email",
-    [11.5, -1],
-    String.raw`
-const helpers = this.helpers;
-const leads = $input.all();
-const domains = [...new Set(leads.map(i => String(i.json.email || '').split('@')[1]).filter(Boolean).map(d => d.toLowerCase()))];
-const ok = {};
-await Promise.all(domains.map(async (d) => {
-  ok[d] = true;
-  try {
-    const r = await helpers.httpRequest({ method: 'GET', url: 'https://dns.google/resolve', qs: { name: d, type: 'MX' }, json: true, timeout: 8000 });
-    const mx = (r.Answer || []).filter(a => a.type === 15).map(a => String(a.data || '').trim());
-    if (r.Status === 3) ok[d] = false; // the domain does not exist
-    else if (r.Status === 0) ok[d] = mx.some(m => !/^\d+\s+\.$/.test(m)); // no mail server, or only a null MX
-  } catch (e) { /* lookup failed: keep */ }
-}));
-return leads.filter(i => ok[String(i.json.email || '').split('@')[1].toLowerCase()] !== false).map(i => ({ json: i.json }));
-`,
-  );
-  w.add("Verified Emails", "n8n-nodes-base.merge", 3, [12.5, 0], { mode: "append" });
 
   /* ── live progress for the dashboard's Launch card (side branches: they never change the items of the main chain) ── */
   const progress = (name, pos, from, data, output = 0) => {
@@ -906,12 +894,7 @@ return leads.filter(i => ok[String(i.json.email || '').split('@')[1].toLowerCase
     "DB: Existing Leads Check",
     "Drop Existing Leads",
   );
-  w.connect("Drop Existing Leads", "AI Ark Already Verified?");
-  w.connect("AI Ark Already Verified?", "Keep Preverified Email", 0);
-  w.connect("AI Ark Already Verified?", "Abstract: Validate Email", 1);
-  w.connect("Abstract: Validate Email", "Pass Only Valid Emails");
-  w.connect("Keep Preverified Email", "Verified Emails", 0, 0);
-  w.connect("Pass Only Valid Emails", "Verified Emails", 0, 1);
+  w.chain("Drop Existing Leads", "Dashboard: Verify Emails", "Verified Emails");
   w.chain(
     "Verified Emails",
     "Fetch Website Home Page",
