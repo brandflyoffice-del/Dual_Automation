@@ -166,9 +166,9 @@ const DEFAULTS_KEY = "fenebris.launchDefaults";
 /** Launch "Bounce protection" (the check runs in src/lib/email-verify.ts). Figures: the first 100 campaign emails, 2026-11-30. */
 const BOUNCE_LEVELS: Record<1 | 2 | 3, { title: string; detail: string; expect: string }> = {
   3: {
-    title: "Level 3 · Strict (recommended)",
+    title: "Level 3 · Strict (needs a MillionVerifier key)",
     detail: "Only emails whose mail server confirmed the mailbox exists. Catch-all companies, servers that did not answer and every doubtful address are left out.",
-    expect: "Expected bounce rate under 5% (in our test: 0 bounces out of 23). Fewest leads pass.",
+    expect: "Expected bounce rate under 5% (in our test: 0 bounces out of 23). Fewest leads pass. Our server can ask only about 5 companies a minute (hosting limit), so without a MillionVerifier key (Settings > Integrations) most leads cannot be confirmed in time and are left out.",
   },
   2: {
     title: "Level 2 · Balanced",
@@ -176,7 +176,7 @@ const BOUNCE_LEVELS: Record<1 | 2 | 3, { title: string; detail: string; expect: 
     expect: "Expected bounce rate about 5–8% (in our test: 3 out of 48). More leads pass.",
   },
   1: {
-    title: "Level 1 · Loose",
+    title: "Level 1 · Loose (default)",
     detail: "Removes only addresses the mail server said do not exist, domains with no mail server and throwaway inboxes. Everything else goes out.",
     expect: "Expected bounce rate about 10–15% (in our test: 12 out of 89). Most leads pass, but it can hurt the mailboxes' reputation.",
   },
@@ -226,7 +226,7 @@ export function LaunchCampaign({ className, compact = false }: { className?: str
   const [revenue, setRevenue] = useState<"small" | "icp" | "any">("icp");
   const anyRevenue = revenue === "any";
   const [emailType, setEmailType] = useState<"work" | "any">("work");
-  const [bounceLevel, setBounceLevel] = useState<1 | 2 | 3>(3);
+  const [bounceLevel, setBounceLevel] = useState<1 | 2 | 3>(1);
   const [maxPerCompany, setMaxPerCompany] = useState(2);
   const [limit, setLimit] = useState(40);
   const [keyword, setKeyword] = useState("");
@@ -419,7 +419,7 @@ export function LaunchCampaign({ className, compact = false }: { className?: str
     setEmployees(arr(d.employees, DEFAULT_EMPLOYEE_RANGES));
     setRevenue(d.revenue === "small" || d.revenue === "any" || d.revenue === "icp" ? d.revenue : d.anyRevenue === true ? "any" : "icp");
     setEmailType(d.emailType === "any" ? "any" : "work");
-    setBounceLevel(d.bounceLevel === 1 || d.bounceLevel === 2 ? d.bounceLevel : 3);
+    setBounceLevel(d.bounceLevel === 2 || d.bounceLevel === 3 ? d.bounceLevel : 1);
     setMaxPerCompany(Number.isFinite(d.maxPerCompany) && d.maxPerCompany! >= 1 ? d.maxPerCompany! : 2);
     setLimit(Number.isFinite(d.limit) && d.limit! >= 1 ? d.limit! : 40);
   }

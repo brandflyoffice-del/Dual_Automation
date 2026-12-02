@@ -194,7 +194,7 @@ return [{ json: { aiArkSearch, apifyInput, ctx: {
   source: 'dashboard', provider, regionsSel, industriesSel, roles, sizeMin, sizeMax, maxPerCompany,
   emailType: body.emailType === 'any' ? 'any' : 'work',
   // Launch "Bounce protection": 3 = only mailboxes the server confirmed, 2 = also catch-all domains, 1 = drop only dead ones
-  bounceLevel: [1, 2, 3].includes(Number(body.bounceLevel)) ? Number(body.bounceLevel) : 3,
+  bounceLevel: [1, 2, 3].includes(Number(body.bounceLevel)) ? Number(body.bounceLevel) : 1,
   extraTitles: String(body.extraTitles || '').split(/[,;\n]/).map(s => s.trim()).filter(Boolean).slice(0, 20),
   name: String(body.name || '').slice(0, 80),
   offering: String(body.offering || '').slice(0, 80),
@@ -473,7 +473,7 @@ return $('Normalize + ICP Hard Filter').all().filter(i => !existing.has(i.json.e
   http(w, "Dashboard: Verify Emails", [10, 0], {
     url: "={{ $env.DASHBOARD_URL }}/api/internal/verify-emails",
     headers: { "x-fenebris-secret": "={{ $env.DASHBOARD_WEBHOOK_SECRET }}" },
-    json: "={{ JSON.stringify({ emails: $('Drop Existing Leads').all().map(i => i.json.email), level: $('Build ICP Query').first().json.ctx.bounceLevel || 3 }) }}",
+    json: "={{ JSON.stringify({ emails: $('Drop Existing Leads').all().map(i => i.json.email), level: $('Build ICP Query').first().json.ctx.bounceLevel || 1 }) }}",
     timeout: 600000,
   });
   w.nodes.find((n) => n.name === "Dashboard: Verify Emails").executeOnce = true;
@@ -497,8 +497,16 @@ for (const it of leads) {
   if (r && r.keep) out.push({ json: { ...it.json, emailStatus: 'VALID', emailCheck: r.verdict, emailCheckReason: r.reason } });
 }
 if (!out.length) {
-  const counts = Object.entries(res.summary || {}).map(([k, v]) => v + ' ' + k.replace('_', '-')).join(', ');
-  await reportRun(this.helpers, ctx.runId, 'stopped', 'No email passed the bounce check (level ' + (ctx.bounceLevel || 3) + '): ' + counts + '. Launch again with more leads, or pick a lower bounce level.');
+  // name the reasons in plain words; "not checked in time" (the server's 6-minute budget ran out) is not a mail-server answer
+  const c = {};
+  for (const r of res.results) {
+    const k = String(r.reason || '').startsWith('not checked in time') ? 'not checked in time' : ({ ok: 'confirmed', invalid: 'do not exist', catch_all: 'catch-all', unknown: 'no answer from their mail server', blocked: 'refused by their mail server', disposable: 'throwaway inbox' })[r.verdict] || r.verdict;
+    c[k] = (c[k] || 0) + 1;
+  }
+  const counts = Object.entries(c).map(([k, v]) => v + ' ' + k).join(', ');
+  const level = ctx.bounceLevel || 1;
+  const how = level > 1 ? ' To send to them, launch again and pick Level 1 under "Bounce protection" (step 5 of the Launch form, at the bottom); it removes only dead addresses.' : ' Launch again with more leads.';
+  await reportRun(this.helpers, ctx.runId, 'stopped', 'No email passed the bounce check at Level ' + level + ' (' + res.results.length + ' checked: ' + counts + ').' + how);
 }
 return out;
 `,
