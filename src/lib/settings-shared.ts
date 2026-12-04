@@ -9,6 +9,8 @@ export type ServiceLine = { id: string; name: string; campaignId: string; hint: 
 export type BrandSettings = { name: string; logo: string | null; color?: string | null };
 export type ReplyPromptSettings = { prompt: string; startingPrice: string };
 export type MeetingAlerts = { emails: string[] };
+/** WhatsApp numbers (digits with country code, no +) told when a Launch finishes, fails or stops. */
+export type WhatsAppAlerts = { numbers: string[] };
 
 /** BrandFly blue, measured from the built-in logo. */
 export const DEFAULT_BRAND_COLOR = "#0B5A94";
@@ -31,6 +33,10 @@ export function brandAccent(hex: string | null | undefined): string {
   return h;
 }
 export const DEFAULT_MEETING_ALERTS: MeetingAlerts = { emails: [] };
+export const DEFAULT_WHATSAPP_ALERTS: WhatsAppAlerts = { numbers: [] };
+/** 8-15 digits with the country code (e.g. 919876543210); spaces, dashes and a leading + are removed first. */
+export const WA_NUMBER_RE = /^[1-9]d{7,14}$/;
+export const waDigits = (s: string) => s.replace(/[s()+-]/g, "");
 
 export const PRICE_RE = /^\$\d{1,3}(,?\d{3})*(\.\d{2})?$/;
 export const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;

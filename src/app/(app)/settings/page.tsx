@@ -1,9 +1,10 @@
 import Link from "next/link";
-import { Bot, CalendarCheck2, KeyRound, Palette } from "lucide-react";
+import { Bot, CalendarCheck2, KeyRound, MessageCircle, Palette } from "lucide-react";
 import { PageHeader } from "@/components/page-header";
 import { PromptEditor } from "@/components/settings/prompt-editor";
 import { BrandSettings } from "@/components/settings/brand-settings";
 import { MeetingAlerts } from "@/components/settings/meeting-alerts";
+import { WhatsAppAlerts } from "@/components/settings/whatsapp-alerts";
 import { IntegrationsSettings } from "@/components/settings/integrations-settings";
 import { cn } from "@/lib/utils";
 
@@ -13,6 +14,7 @@ const TABS = [
   { id: "prompt", label: "AI reply prompt", detail: "How the AI answers replies", icon: Bot },
   { id: "brand", label: "Brand & logo", detail: "Logo and dashboard name", icon: Palette },
   { id: "meetings", label: "Meeting alerts", detail: "Who gets invited to meetings", icon: CalendarCheck2 },
+  { id: "whatsapp", label: "WhatsApp alerts", detail: "A message when a launch ends", icon: MessageCircle },
   { id: "integrations", label: "Integrations", detail: "API keys: Apify, Smartlead, OpenAI...", icon: KeyRound },
 ] as const;
 
@@ -21,8 +23,8 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
   const tab = TABS.find((t) => t.id === raw)?.id ?? "prompt";
   return (
     <>
-      <PageHeader title="Settings" description="Change how the AI answers, the logo, who hears about booked meetings, and the API keys. Saved changes apply straight away, no deploy needed." />
-      <nav aria-label="Settings sections" className="mb-6 grid grid-cols-2 gap-1 sm:grid-cols-4 rounded-xl border border-border bg-card p-1 shadow-card sm:gap-1.5 sm:p-1.5">
+      <PageHeader title="Settings" description="Change how the AI answers, the logo, who hears about booked meetings and finished launches, and the API keys. Saved changes apply straight away, no deploy needed." />
+      <nav aria-label="Settings sections" className="mb-6 grid grid-cols-2 gap-1 sm:grid-cols-3 lg:grid-cols-5 rounded-xl border border-border bg-card p-1 shadow-card sm:gap-1.5 sm:p-1.5">
         {TABS.map(({ id, label, detail, icon: Icon }) => {
           const on = tab === id;
           return (
@@ -54,6 +56,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
       {tab === "prompt" && <PromptEditor />}
       {tab === "brand" && <BrandSettings />}
       {tab === "meetings" && <MeetingAlerts />}
+      {tab === "whatsapp" && <WhatsAppAlerts />}
       {tab === "integrations" && <IntegrationsSettings />}
     </>
   );

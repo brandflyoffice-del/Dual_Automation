@@ -170,6 +170,16 @@ model LaunchRun {
   @@map("launch_runs")
 }
 
+/// WhatsApp Web login of the alert sender (src/lib/whatsapp.ts): Baileys "creds" plus its signal keys, one row each.
+/// Deleting all rows logs the dashboard out of WhatsApp (Settings > WhatsApp alerts then shows a new QR code).
+model WaAuth {
+  id        String   @id
+  data      String
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+
+  @@map("whatsapp_auth")
+}
+
 /// Result of the free mailbox check (src/lib/email-verify.ts), reused so an address is not checked again for a while.
 /// verdict: ok | invalid | catch_all | unknown | blocked | disposable
 model EmailCheck {

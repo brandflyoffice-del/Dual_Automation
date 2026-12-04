@@ -4,9 +4,11 @@ import { DRAFT_REPLY_TEMPLATE, STARTING_PRICE } from "../../n8n/reply-prompt.mjs
 import {
   DEFAULT_BRAND,
   DEFAULT_MEETING_ALERTS,
+  DEFAULT_WHATSAPP_ALERTS,
   DEFAULT_SERVICE_LINES,
   type BrandSettings,
   type MeetingAlerts,
+  type WhatsAppAlerts,
   type ReplyPromptSettings,
   type ServiceLine,
 } from "@/lib/settings-shared";
@@ -18,6 +20,7 @@ type Keys = {
   brand: BrandSettings;
   service_lines: ServiceLine[];
   meeting_alerts: MeetingAlerts;
+  whatsapp_alerts: WhatsAppAlerts;
 };
 
 const DEFAULTS: { [K in keyof Keys]: Keys[K] } = {
@@ -25,6 +28,7 @@ const DEFAULTS: { [K in keyof Keys]: Keys[K] } = {
   brand: DEFAULT_BRAND,
   service_lines: DEFAULT_SERVICE_LINES,
   meeting_alerts: DEFAULT_MEETING_ALERTS,
+  whatsapp_alerts: DEFAULT_WHATSAPP_ALERTS,
 };
 
 /** Returns the stored value, or the built-in default when nothing is stored (or the DB is unreachable). */

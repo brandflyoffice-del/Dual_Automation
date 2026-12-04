@@ -11,18 +11,24 @@ import { SentimentBadge, StageBadge } from "@/components/badges";
 import { cn, initials } from "@/lib/utils";
 import type { InboxConversation, InboxMessage } from "@/lib/types";
 
-type Filter = "replied" | "attention" | "interested" | "all";
+type Filter = "replied" | "attention" | "interested" | "bounced" | "all";
 const FILTERS: { id: Filter; label: string }[] = [
   { id: "replied", label: "Replied" },
   { id: "attention", label: "Needs you" },
   { id: "interested", label: "Interested" },
+  { id: "bounced", label: "Bounced" },
   { id: "all", label: "All" },
 ];
 
 const isInterested = (c: InboxConversation) =>
   c.sentiment === "Positive_Booking_Intent" || c.stage === "BOOKED" || /interested|meeting/i.test(c.category ?? "");
+// A bounce is not a reply: bounced conversations live only under "Bounced" (and "All"), never in the reply tabs.
 const matches = (c: InboxConversation, f: Filter) =>
-  f === "all" ? true : f === "replied" ? !!c.repliedAt : f === "attention" ? c.needsHuman : isInterested(c);
+  f === "all"
+    ? true
+    : f === "bounced"
+      ? c.bounced
+      : !c.bounced && (f === "replied" ? !!c.repliedAt : f === "attention" ? c.needsHuman : isInterested(c));
 
 const brandFor = (campaignId: string) => (campaignId === "4238487" ? "Expert in SEO" : "TapadiaTech");
 const IST = "Asia/Kolkata";
@@ -285,12 +291,12 @@ export function InboxView() {
                   type="button"
                   onClick={() => setFilter(f.id)}
                   className={cn(
-                    "flex-1 rounded px-1 py-1 text-[11px] transition-colors",
+                    "flex-1 rounded px-0.5 py-1 text-[11px] leading-tight transition-colors",
                     filter === f.id ? "bg-card font-medium text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
                   )}
                 >
                   {f.label}
-                  <span className="ml-1 text-[10px] opacity-60">{counts[f.id] ?? 0}</span>
+                  <span className="block text-[10px] opacity-60">{counts[f.id] ?? 0}</span>
                 </button>
               ))}
             </div>
@@ -319,7 +325,7 @@ export function InboxView() {
           ) : shown.length === 0 ? (
             <div className="p-8 text-center text-xs text-muted-foreground">
               <Inbox className="mx-auto mb-2 size-5 opacity-60" />
-              {error ?? (filter === "replied" ? "No replies yet." : "Nothing here.")}
+              {error ?? (filter === "replied" ? "No replies yet." : filter === "bounced" ? "No bounces." : "Nothing here.")}
             </div>
           ) : (
             shown.map((c) => (
@@ -344,7 +350,7 @@ export function InboxView() {
                   <span className="mt-0.5 block truncate text-xs">{c.subject}</span>
                   <span className="mt-1 flex flex-wrap items-center gap-1">
                     {c.needsHuman && <Badge variant="amber" className="px-1.5 py-0 text-[10px]">Needs you</Badge>}
-                    {c.sentiment ? <SentimentBadge sentiment={c.sentiment} /> : c.repliedAt ? <Badge variant="emerald" className="px-1.5 py-0 text-[10px]">Replied</Badge> : <span className="text-[10px] text-muted-foreground">{c.stepsSent} sent</span>}
+                    {c.bounced ? null : c.sentiment ? <SentimentBadge sentiment={c.sentiment} /> : c.repliedAt ? <Badge variant="emerald" className="px-1.5 py-0 text-[10px]">Replied</Badge> : <span className="text-[10px] text-muted-foreground">{c.stepsSent} sent</span>}
                     {c.bounced && <Badge variant="rose" className="px-1.5 py-0 text-[10px]">Bounced</Badge>}
                     {c.unsubscribed && <Badge variant="rose" className="px-1.5 py-0 text-[10px]">Unsubscribed</Badge>}
                   </span>

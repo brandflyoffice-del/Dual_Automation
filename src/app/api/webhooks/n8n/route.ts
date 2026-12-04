@@ -6,6 +6,7 @@ import { db } from "@/lib/db";
 import { config } from "@/lib/config";
 import { publish } from "@/lib/bus";
 import { EMAIL_EVENT_TYPES, SENTIMENTS } from "@/lib/constants";
+import { notifyLaunchEnded } from "@/lib/whatsapp";
 
 export const dynamic = "force-dynamic";
 
@@ -115,12 +116,15 @@ export async function POST(req: Request) {
           // "failed": a step could not go on (e.g. Apify rejected the token). "stopped": it worked but nothing new came
           // back. Either way the run keeps the stage it reached, so the card ticks only the steps really passed.
           const failed = data.stage === "failed";
+          const before = await db.launchRun.findUnique({ where: { id }, select: { finishedAt: true } }).catch(() => null);
           await db.launchRun
             .update({
               where: { id },
               data: { status: failed ? "failed" : "done", message: String(data.message ?? (failed ? "The launch failed." : "No new leads.")).slice(0, 300), finishedAt: new Date() },
             })
             .catch(() => {});
+          // WhatsApp alert (Settings > WhatsApp alerts), once per run, in the background so n8n is not kept waiting
+          if (before && !before.finishedAt) void notifyLaunchEnded(id);
           publish({ type: "launch_progress", title: "", detail: String(data.stage) });
           return NextResponse.json({ ok: true });
         }
@@ -136,9 +140,11 @@ export async function POST(req: Request) {
 
       case "batch_finished": {
         if (typeof data.runId === "string" && data.runId) {
+          const before = await db.launchRun.findUnique({ where: { id: data.runId }, select: { finishedAt: true } }).catch(() => null);
           await db.launchRun
             .update({ where: { id: data.runId }, data: { status: "done", stage: "done", qualified: Number(data.qualified) || 0, message: "", finishedAt: new Date() } })
             .catch(() => {});
+          if (before && !before.finishedAt) void notifyLaunchEnded(data.runId);
         }
         const via = data.provider === "apify" ? "Apify" : data.provider === "ai-ark" ? "AI Ark" : "Lead search";
         publish({ type: event, title: "Scraper batch finished", detail: `${via} · ${data.qualified ?? "?"} qualified · ${data.rejected ?? "?"} rejected` });
