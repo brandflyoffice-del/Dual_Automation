@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { BarChart3, CalendarCheck2, FileBarChart2, Inbox, LineChart, LogOut, Mail, PenLine, Radar, Layers, Settings } from "lucide-react";
+import { BarChart3, CalendarCheck2, FileBarChart2, Gauge, Inbox, LineChart, LogOut, Mail, PenLine, Radar, Layers, Settings } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { SystemStatus } from "@/components/system-status";
 import { LaunchCampaign } from "@/components/launch-campaign";
@@ -16,6 +16,7 @@ const NAV = [
   { href: "/campaigns", label: "Sequence Monitor", short: "Campaigns", icon: Mail },
   { href: "/templates", label: "Email Templates", short: "Templates", icon: PenLine },
   { href: "/analytics", label: "Email Analytics", short: "Analytics", icon: LineChart },
+  { href: "/mailboxes", label: "Mailboxes & Limits", short: "Limits", icon: Gauge },
   { href: "/reports", label: "Weekly Reports", short: "Reports", icon: FileBarChart2 },
   { href: "/settings", label: "Settings", short: "Settings", icon: Settings },
 ];

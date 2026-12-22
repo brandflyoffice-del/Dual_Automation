@@ -139,6 +139,7 @@ export const queryParams = (obj) => ({
 });
 
 export function http(w, name, pos, { method = "POST", url, headers, query, json, timeout = 30000, batching, text, onError = "continueRegularOutput", fullResponse } = {}) {
+  if (url.includes("/api/internal/smartlead/")) headers = { "x-fenebris-secret": "={{ $env.DASHBOARD_WEBHOOK_SECRET }}", ...headers };
   const params = { method, url, ...(headers ? headerParams(headers) : {}), ...(query ? queryParams(query) : {}) };
   if (json !== undefined) Object.assign(params, { sendBody: true, specifyBody: "json", jsonBody: json });
   params.options = { timeout };
@@ -336,6 +337,9 @@ export const DASH = {
 export const dashboardNotify = (w, name, pos, jsonExpr) =>
   http(w, name, pos, { url: DASH.url, headers: DASH.headers, json: jsonExpr, timeout: 10000 });
 
-/** Smartlead authenticates with ?api_key=, not a bearer header. */
-export const smartleadUrl = (path) =>
-  `=https://server.smartlead.ai/api/v1${path}${path.includes("?") ? "&" : "?"}api_key={{ ${keyExpr("SMARTLEAD_API_KEY")} }}`;
+/**
+ * Smartlead calls go through the dashboard (/api/internal/smartlead, same paths and answers as Smartlead's REST API),
+ * which uses its Smartlead sign-in: the Base plan has no API key. `http` adds the shared secret header to these.
+ */
+const SMARTLEAD_PROXY = "/api/internal/smartlead";
+export const smartleadUrl = (path) => `={{ $env.DASHBOARD_URL }}${SMARTLEAD_PROXY}${path.replace(/\/$/, "")}`;

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 import { CheckCircle2, ExternalLink, KeyRound, Loader2, ShieldCheck, XCircle } from "lucide-react";
 import { toast } from "sonner";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -9,6 +9,7 @@ import { Badge } from "@/components/ui/badge";
 import { INTEGRATION_FIELDS, type IntegrationField, type IntegrationStatus } from "@/lib/integrations-shared";
 import { cn } from "@/lib/utils";
 import { CreditsPanel } from "@/components/service-alerts";
+import { SmartleadConnect } from "@/components/settings/smartlead-connect";
 
 type Check = { ok: boolean; detail: string } | null;
 
@@ -29,6 +30,9 @@ export function IntegrationsSettings() {
   return (
     <div className="space-y-4">
       <CreditsPanel />
+      <Suspense fallback={null}>
+        <SmartleadConnect />
+      </Suspense>
       <Card>
         <CardHeader>
           <CardTitle className="flex items-center gap-2">
