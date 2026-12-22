@@ -85,6 +85,20 @@ export async function syncFromSmartlead(): Promise<{ imported: number; skipped: 
   for (const a of rows) {
     const email = String(a.from_email ?? "").toLowerCase();
     if (!email) continue;
+    // The sign-in may leave out (or mask) the logins. A mailbox we already know keeps its working logins and only gets
+    // its new Smartlead id, so a mailbox added to Smartlead again never loses its saved password.
+    const hasPassword = !!a.password && !/^[*•]+$/.test(String(a.password));
+    if (!hasPassword || !a.username) {
+      const known = await db.mailbox.updateMany({ where: { email }, data: { smartleadId: String(a.id) } });
+      if (known.count) {
+        imported++;
+        continue;
+      }
+      if (a.smtp_host) {
+        skipped.push(`${email} (Smartlead does not share its password, so the dashboard cannot answer from it yet)`);
+        continue;
+      }
+    }
     if (!a.smtp_host || !a.imap_host || !a.username) {
       skipped.push(`${email} (${String(a.type ?? "OAuth")}: no SMTP/IMAP login to import)`);
       continue;
