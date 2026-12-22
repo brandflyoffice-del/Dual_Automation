@@ -1,7 +1,9 @@
 // Server-only client for Smartlead's official MCP server (https://mcp.smartlead.ai/mcp). The Smartlead Base plan has
 // no REST API key, but the MCP server accepts the account's own OAuth sign-in ("Connect Smartlead" in Settings >
 // Integrations). The access token is stored sealed (AES-GCM, src/lib/secret-box.ts) in app_settings "smartlead_mcp"
-// and never leaves the server. Smartlead gives no refresh token and no expiry: on 401 the page asks to reconnect.
+// and never leaves the server. Smartlead gives no refresh token and no expiry. One refused request does not end the
+// connection: the saved sign-in is tried again first, and keepAlive() (server timer) keeps trying it after that, so only
+// a sign-in Smartlead really revoked needs a person.
 import { createHash, randomBytes } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
@@ -192,16 +194,31 @@ async function post(tok: string, sid: string | null, body: unknown, timeoutMs: n
   return { status: res.status, sid: res.headers.get("mcp-session-id"), reply, text };
 }
 
+const INIT = { method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "brandfly-dashboard", version: "1" } } };
+
+/** After a 401: returns when the sign-in still works on a second try (the caller repeats its request), else throws. */
 async function authFailed(tok: string, override: boolean) {
   session = null;
   g.__slMcp = null;
-  if (!override && (await token()) === tok) await save({ lastError: "Smartlead no longer accepts the saved sign-in. Press Reconnect Smartlead." });
+  if (!override) {
+    await new Promise((r) => setTimeout(r, 2000));
+    const again = await post(tok, null, { jsonrpc: "2.0", id: ++rpcId, ...INIT }, 20_000); // a network error here is thrown as such
+    if (again.reply?.result) return;
+    if (again.status !== 401) throw new SmartleadMcpError(`Smartlead did not answer properly (${again.status}); try again in a minute`, "network");
+    if ((await token()) === tok) await save({ lastError: "Smartlead no longer accepts the saved sign-in. Press Reconnect Smartlead." });
+  }
   throw new SmartleadMcpError("Smartlead sign-in expired or was revoked: reconnect Smartlead in Settings > Integrations", "auth");
 }
 
+const refused = () => new SmartleadMcpError("Smartlead refused the request (403); try again in a minute", "network");
+
 async function openSession(tok: string, override: boolean): Promise<{ sid: string | null; token: string }> {
-  const r = await post(tok, null, { jsonrpc: "2.0", id: ++rpcId, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "brandfly-dashboard", version: "1" } } }, 20_000);
-  if (r.status === 401 || r.status === 403) await authFailed(tok, override);
+  let r = await post(tok, null, { jsonrpc: "2.0", id: ++rpcId, ...INIT }, 20_000);
+  if (r.status === 401) {
+    await authFailed(tok, override);
+    r = await post(tok, null, { jsonrpc: "2.0", id: ++rpcId, ...INIT }, 20_000);
+  }
+  if (r.status === 403) throw refused();
   if (!r.reply?.result) throw new SmartleadMcpError(`Smartlead connector did not start (${r.status}): ${r.reply?.error?.message || r.text.slice(0, 200)}`, "protocol");
   await post(tok, r.sid, { jsonrpc: "2.0", method: "notifications/initialized", params: {} }, 15_000);
   const s = { sid: r.sid, token: tok };
@@ -218,7 +235,11 @@ async function rpc(method: string, params: unknown, override?: string, timeoutMs
   for (let attempt = 0; attempt < 2; attempt++) {
     const s = !override && session && session.token === tok ? session : await openSession(tok, !!override);
     const r = await post(tok, s.sid, { jsonrpc: "2.0", id: ++rpcId, method, params }, timeoutMs);
-    if (r.status === 401 || r.status === 403) await authFailed(tok, !!override);
+    if (r.status === 401) {
+      await authFailed(tok, !!override);
+      continue; // refused once, but the sign-in works: ask again
+    }
+    if (r.status === 403) throw refused();
     // an expired or unknown session: start a new one once
     if ((r.status === 404 || r.status === 400) && attempt === 0 && /session/i.test(r.text)) {
       session = null;
@@ -252,6 +273,29 @@ export async function callTool<T = unknown>(name: string, args: Record<string, u
   } catch {
     return text as unknown as T;
   }
+}
+
+/**
+ * Keeps the connection alive without anyone opening the dashboard: uses the saved sign-in about once an hour, and when
+ * Smartlead refused it, tries it again every 10 minutes and clears the error as soon as it works.
+ */
+export async function keepAlive(): Promise<void> {
+  const s = await load();
+  const tok = s.token ? await token() : null;
+  if (!tok) return;
+  if (s.lastError) {
+    await callTool("get_current_account", {}, tok);
+    if ((await token()) === tok) await save({ lastError: null, lastOkAt: new Date().toISOString() });
+    console.log("[smartlead] the saved sign-in works again");
+  } else if (!s.lastOkAt || Date.now() - new Date(s.lastOkAt).getTime() > 60 * 60_000) await callTool("get_current_account");
+}
+
+let keepAliveTimer: ReturnType<typeof setInterval> | null = null;
+export function startKeepAlive() {
+  if (keepAliveTimer) return;
+  keepAliveTimer = setInterval(() => {
+    keepAlive().catch((e) => console.error(`[smartlead] keep-alive: ${(e as Error).message}`));
+  }, 10 * 60_000);
 }
 
 export type McpTool = { name: string; description?: string; inputSchema?: Record<string, unknown> };

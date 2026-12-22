@@ -6,8 +6,8 @@ import { AlertTriangle, CheckCircle2, ExternalLink, Loader2, RefreshCw, XCircle 
 import type { HealthReport, ServiceHealth } from "@/lib/service-health";
 import { cn } from "@/lib/utils";
 
-/** Shared poller for /api/system/credits (the server caches checks for 15 minutes). */
-export function useServiceHealth(everyMs = 10 * 60_000) {
+/** Shared poller for /api/system/credits (the server caches checks: 15 minutes, 2 when something is wrong). */
+export function useServiceHealth(everyMs = 2 * 60_000) {
   const [report, setReport] = useState<HealthReport | null>(null);
   const [busy, setBusy] = useState(false);
   const load = useCallback(async (refresh = false) => {

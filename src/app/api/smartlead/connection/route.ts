@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { disconnect, mcpStatus } from "@/lib/smartlead-mcp";
 import { forgetMcpState } from "@/lib/smartlead";
+import { forgetServiceHealth } from "@/lib/service-health";
 
 export const dynamic = "force-dynamic";
 
@@ -12,5 +13,6 @@ export async function GET() {
 export async function DELETE() {
   await disconnect();
   forgetMcpState();
+  forgetServiceHealth();
   return NextResponse.json(await mcpStatus());
 }

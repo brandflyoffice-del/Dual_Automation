@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { finishAuth, openPending, PENDING_COOKIE, publicOrigin } from "@/lib/smartlead-mcp";
 import { dropCache, forgetMcpState } from "@/lib/smartlead";
+import { forgetServiceHealth } from "@/lib/service-health";
 
 export const dynamic = "force-dynamic";
 
@@ -21,6 +22,7 @@ export async function GET(req: NextRequest) {
     await finishAuth(pending, code);
     dropCache("");
     forgetMcpState();
+    forgetServiceHealth();
     return back("smartlead=connected");
   } catch (e) {
     return back(`smartlead=error&reason=${encodeURIComponent((e as Error).message.slice(0, 200))}`);

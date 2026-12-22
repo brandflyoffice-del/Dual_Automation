@@ -71,7 +71,7 @@ export default async function DashboardPage() {
         <Kpi
           label="Active sequences"
           value={String(kpis.activeSequences)}
-          sub="Follow-ups running right now"
+          sub="Leads part-way through their emails"
           icon={Mail}
           className="lg:col-span-2 xl:col-span-1"
         />

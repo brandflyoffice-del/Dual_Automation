@@ -17,6 +17,8 @@ const COPY: Record<Status["n8n"], { label: string; dot: string; text: string }> 
 /** Sidebar health card: polls /api/system/status so the UI never claims automation is running when it is not. */
 export function SystemStatus() {
   const [s, setS] = useState<Status | null>(null);
+  // An update restarts n8n for about a minute: only call it down when it fails three checks in a row.
+  const [misses, setMisses] = useState(0);
   // A paid service out of credit stops the automation too, even when n8n itself is up.
   const { report } = useServiceHealth();
   const down = (report?.services ?? []).filter((x) => x.level === "error");
@@ -27,9 +29,14 @@ export function SystemStatus() {
     const load = async () => {
       try {
         const r = await fetch("/api/system/status", { cache: "no-store" });
-        if (!stop) setS(await r.json());
+        const next = (await r.json()) as Status;
+        if (stop) return;
+        setS(next);
+        setMisses((n) => (next.n8n === "workflow_inactive" || next.n8n === "unreachable" ? n + 1 : 0));
       } catch {
-        if (!stop) setS({ n8n: "unreachable", detail: "Dashboard API unreachable", db: false, lastEventAt: null });
+        if (stop) return;
+        setMisses((n) => n + 1);
+        setS({ n8n: "unreachable", detail: "Dashboard API unreachable", db: false, lastEventAt: null });
       }
     };
     load();
@@ -40,7 +47,8 @@ export function SystemStatus() {
     };
   }, []);
 
-  const c = s ? COPY[s.n8n] : null;
+  const restarting = misses > 0 && misses < 3;
+  const c = s ? (restarting ? { label: "Reconnecting…", dot: "bg-amber-500 animate-pulse", text: "text-amber-700" } : COPY[s.n8n]) : null;
   if (s?.n8n === "live" && (down.length || low.length)) {
     const bad = down.length > 0;
     return (
@@ -67,7 +75,7 @@ export function SystemStatus() {
         </span>
         <span className={c?.text}>{c?.label ?? "Checking…"}</span>
       </div>
-      {s ? s.detail : "Probing n8n and database…"}
+      {restarting ? "The automation is not answering. It may be restarting after an update; checking again in 30 seconds." : s ? s.detail : "Probing n8n and database…"}
       {s && !s.db && <div className="mt-1 text-rose-600">Database unreachable</div>}
     </div>
   );

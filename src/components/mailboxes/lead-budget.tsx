@@ -106,7 +106,9 @@ export function LeadBudget() {
         <p className="text-[13px]">
           <span className="font-medium">{a.resetsAt ? `Until ${day(a.resetsAt)}: ` : "Now: "}</span>
           {noMailbox && "no mailbox is connected, so new leads would only wait. Once these mailboxes send, "}
-          {toFind > 0
+          {!s
+            ? `The mailboxes above can start about ${fmt(canStart)} new leads. Connect Smartlead to see how many are already waiting.`
+            : toFind > 0
             ? `${noMailbox ? "find" : "Find"} about ${fmt(toFind)} more leads on top of the ${fmt(waiting)} waiting (about ${fmt(Math.ceil(toFind / Math.max(1, daysLeft / 5)))} a week).`
             : room <= 0
               ? `${noMailbox ? "remove" : "Remove"} finished contacts in Smartlead first: its contact limit is reached.`

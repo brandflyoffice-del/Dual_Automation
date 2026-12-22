@@ -19,6 +19,7 @@ export type ServiceHealth = {
 export type HealthReport = { checkedAt: string; services: ServiceHealth[] };
 
 const TTL_MS = 15 * 60_000;
+const PROBLEM_TTL_MS = 2 * 60_000; // a problem is checked again soon, so a fixed one does not stay on screen
 const g = globalThis as unknown as { __serviceHealth?: HealthReport };
 
 const BILLING = {
@@ -96,10 +97,16 @@ async function smartlead(): Promise<ServiceHealth> {
   return { ...base, level: "error", detail: "Not connected: sign in to Smartlead in Settings > Integrations (the Base plan has no API key)" };
 }
 
-/** All services, cached for 15 minutes (force = check now). */
+/** Check again on the next request (after Smartlead is connected or disconnected). */
+export const forgetServiceHealth = () => {
+  g.__serviceHealth = undefined;
+};
+
+/** All services, cached for 15 minutes, or 2 when something is wrong (force = check now). */
 export async function serviceHealth(force = false): Promise<HealthReport> {
   const c = g.__serviceHealth;
-  if (!force && c && Date.now() - new Date(c.checkedAt).getTime() < TTL_MS) return c;
+  const ttl = c?.services.every((s) => s.level === "ok") ? TTL_MS : PROBLEM_TTL_MS;
+  if (!force && c && Date.now() - new Date(c.checkedAt).getTime() < ttl) return c;
   const services = await Promise.all([
     openAi(),
     apify(),
