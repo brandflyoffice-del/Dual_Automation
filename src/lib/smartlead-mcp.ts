@@ -268,3 +268,13 @@ export async function listTools(force = false): Promise<McpTool[]> {
 
 /** A fresh key for write tools, so a retried request is not applied twice by Smartlead. */
 export const idempotencyKey = () => b64u(randomBytes(16));
+
+/** The Smartlead plan of the signed-in account, e.g. BASE_PLAN (kept for an hour). */
+let planMemo: { at: number; plan: string } | null = null;
+export async function smartleadPlan(): Promise<string | null> {
+  if (planMemo && Date.now() - planMemo.at < 60 * 60_000) return planMemo.plan;
+  const a = await callTool<{ plan_details?: { plan_type?: string } }>("get_current_account").catch(() => null);
+  const plan = a?.plan_details?.plan_type ?? null;
+  if (plan) planMemo = { at: Date.now(), plan };
+  return plan;
+}

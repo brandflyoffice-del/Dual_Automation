@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { callTool, mcpStatus } from "@/lib/smartlead-mcp";
+import { mcpStatus, smartleadPlan } from "@/lib/smartlead-mcp";
 import {
   campaignMailboxes,
   campaignSettings,
@@ -36,15 +36,6 @@ export type LimitsOverview = {
   checkedAt: string;
 };
 
-let planMemo: { at: number; plan: string | null } | null = null;
-async function plan(): Promise<string | null> {
-  if (planMemo && Date.now() - planMemo.at < 60 * 60_000) return planMemo.plan;
-  const a = await callTool<{ plan_details?: { plan_type?: string } }>("get_current_account").catch(() => null);
-  const p = a?.plan_details?.plan_type ?? null;
-  planMemo = { at: Date.now(), plan: p };
-  return p;
-}
-
 const settle = <T,>(p: Promise<T>) => p.then((v) => ({ v, e: null as string | null })).catch((e: Error) => ({ v: null as T | null, e: e.message }));
 
 export async function GET() {
@@ -59,7 +50,7 @@ export async function GET() {
       listCampaigns(),
       getPauses(),
       dayWiseStats(start, end).catch(() => []),
-      signIn ? plan() : Promise.resolve(null),
+      signIn ? smartleadPlan() : Promise.resolve(null),
     ]);
     const perCampaign = await Promise.all(
       campaigns.map(async (c): Promise<LimitsCampaign> => {
@@ -73,7 +64,7 @@ export async function GET() {
     });
 
     const problems: Problem[] = [];
-    if (!boxes.length) problems.push({ level: "error", text: "Smartlead has no mailboxes, so nothing can be sent. Add or reconnect the sending mailboxes in Smartlead > Email Accounts, then attach them to the campaigns here." });
+    if (!boxes.length) problems.push({ level: "error", text: "Smartlead has no mailboxes, so nothing can be sent. Add or reconnect the sending mailboxes in Smartlead > Email Accounts, then attach them to the campaigns in Email Analytics." });
     for (const m of boxes) {
       if (!m.smtpOk || !m.imapOk) problems.push({ level: "error", text: `${m.fromEmail}: ${!m.smtpOk ? "sending (SMTP)" : "inbox (IMAP)"} login fails in Smartlead. Reconnect it in Smartlead > Email Accounts.` });
       if (m.warmup && m.warmup.sent >= 10 && m.warmup.spam / m.warmup.sent > 0.2)
