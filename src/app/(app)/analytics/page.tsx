@@ -3,6 +3,7 @@ import { ExportMenu } from "@/components/export-menu";
 import { AlertTriangle, Bot, CalendarCheck2, CheckCircle2, Hourglass, Inbox, MailCheck, MailX, MessageSquareReply, Send, UserMinus, Users } from "lucide-react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/page-header";
 import { LiveRefresh } from "@/components/live-refresh";
 import { DailyEmailChart } from "@/components/charts";
@@ -10,7 +11,7 @@ import { db } from "@/lib/db";
 import { campaignStats, dayWiseStats, listCampaigns, listMailboxes, smartleadConfigured, type SlCampaignStats, type SlDay, type SlMailbox } from "@/lib/smartlead";
 import { cn, formatPct, safePct } from "@/lib/utils";
 import { config } from "@/lib/config";
-import { AddMailbox, CampaignSendingButton, SendingSwitch, SyncMailboxes, ToolLinks, WarmupButton } from "@/components/analytics/controls";
+import { CampaignSendingButton, SendingSwitch, SyncMailboxes, ToolLinks, WarmupButton } from "@/components/analytics/controls";
 import { MailboxBoard } from "@/components/analytics/mailbox-board";
 import { QueueCheck } from "@/components/analytics/queue-check";
 
@@ -280,7 +281,9 @@ export default async function AnalyticsPage({ searchParams }: { searchParams: Pr
           <div className="flex flex-wrap items-center justify-between gap-2">
             <CardTitle>Sending mailboxes</CardTitle>
             <div className="flex flex-wrap gap-1.5">
-              <AddMailbox />
+              <Button size="xs" asChild>
+                <Link href="/mailboxes#add">+ Add mailboxes</Link>
+              </Button>
               <SyncMailboxes />
               <WarmupButton on />
             </div>

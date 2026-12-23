@@ -2,17 +2,27 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { db } from "@/lib/db";
 import { saveMailbox } from "@/lib/mailboxes";
+import { testMailbox } from "@/lib/mailbox-test";
 import { dropMailboxCache } from "@/lib/mailer";
 import { refreshMailboxWatch, watchStatus } from "@/lib/mailbox-watch";
-import { saveEmailAccount, smartleadConfigured } from "@/lib/smartlead";
+import { rawEmailAccounts, saveEmailAccount, SmartleadError, smartleadConfigured } from "@/lib/smartlead";
 
 export const dynamic = "force-dynamic";
 
-/** Mailboxes the dashboard sends from and watches (no passwords). */
+/** Mailboxes saved in the dashboard (no passwords) and whether Smartlead has them. inSmartlead is null when Smartlead could not be read. */
 export async function GET() {
-  const rows = await db.mailbox.findMany({ orderBy: { createdAt: "asc" }, select: { email: true, name: true, smartleadId: true, watchedAt: true, watchError: true } });
+  const [rows, there] = await Promise.all([
+    db.mailbox.findMany({
+      orderBy: { createdAt: "asc" },
+      select: { email: true, name: true, smartleadId: true, watchedAt: true, watchError: true, smtpHost: true, smtpPort: true, imapHost: true, imapPort: true },
+    }),
+    smartleadConfigured()
+      .then((on) => (on ? rawEmailAccounts() : null))
+      .then((r) => r && new Set(r.map((a) => String(a.from_email ?? "").toLowerCase())))
+      .catch(() => null),
+  ]);
   const live = watchStatus();
-  return NextResponse.json({ mailboxes: rows.map((r) => ({ ...r, watching: !!live[r.email] })) });
+  return NextResponse.json({ mailboxes: rows.map((r) => ({ ...r, watching: !!live[r.email], inSmartlead: there ? there.has(r.email) : null })) });
 }
 
 const body = z.object({
@@ -29,44 +39,60 @@ const body = z.object({
 });
 
 /**
- * Adds a sending mailbox: Smartlead checks the SMTP and IMAP logins and creates it (with warm-up), then the dashboard
- * stores it for in-thread answers and starts watching it for replies within a minute. Gmail / Outlook mailboxes that
- * use "Sign in with Google/Microsoft" must be connected in Smartlead itself, then imported with "Sync from Smartlead".
+ * Adds a sending mailbox. The dashboard signs in to it first (SMTP and IMAP), then stores it encrypted for in-thread
+ * answers and watches it for replies within a minute. With a working Smartlead API key (Pro plan) it is also created in
+ * Smartlead right away; on the Base plan the answer says inSmartlead: false and the mailbox goes in with the upload
+ * file (POST /api/mailboxes/smartlead-file). Gmail / Outlook "Sign in with ..." mailboxes are connected in Smartlead itself.
  */
 export async function POST(req: Request) {
-  if (!(await smartleadConfigured())) return NextResponse.json({ error: "Smartlead is not connected" }, { status: 503 });
   const parsed = body.safeParse(await req.json().catch(() => null));
-  if (!parsed.success) return NextResponse.json({ error: "Fill in every field (ports are numbers)" }, { status: 400 });
+  if (!parsed.success) {
+    const f = String(parsed.error.issues[0]?.path[0] ?? "");
+    const label = { fromName: "sender name (at least 2 letters)", fromEmail: "email address", password: "password", smtpHost: "SMTP server", smtpPort: "SMTP port", imapHost: "IMAP server", imapPort: "IMAP port", dailyLimit: "emails per day (1-200)" }[f] ?? "form";
+    return NextResponse.json({ error: `Check the ${label}` }, { status: 400 });
+  }
   const d = parsed.data;
   const user = d.username || d.fromEmail;
+  const smtp = { host: d.smtpHost, port: d.smtpPort, secure: d.smtpPort === 465, user, password: d.password };
+  const imap = { host: d.imapHost, port: d.imapPort, secure: d.imapPort === 993, user, password: d.password };
+
+  const problem = await testMailbox(smtp, imap);
+  if (problem) return NextResponse.json({ error: problem }, { status: 422 });
+
+  let smartleadId = (await db.mailbox.findUnique({ where: { email: d.fromEmail }, select: { smartleadId: true } }))?.smartleadId ?? null;
+  let inSmartlead = false;
+  let note: string | null = null;
   try {
-    const r = await saveEmailAccount({
-      id: null,
-      from_name: d.fromName,
-      from_email: d.fromEmail,
-      user_name: user,
-      password: d.password,
-      smtp_host: d.smtpHost,
-      smtp_port: d.smtpPort,
-      imap_host: d.imapHost,
-      imap_port: d.imapPort,
-      max_email_per_day: d.dailyLimit,
-      warmup_enabled: d.warmup,
-      total_warmup_per_day: Math.min(20, d.dailyLimit),
-      daily_rampup: 2,
-      reply_rate_percentage: 30,
-    });
-    await saveMailbox({
-      email: d.fromEmail,
-      name: d.fromName,
-      smartleadId: r.id,
-      smtp: { host: d.smtpHost, port: d.smtpPort, secure: d.smtpPort === 465, user, password: d.password },
-      imap: { host: d.imapHost, port: d.imapPort, secure: d.imapPort === 993, user, password: d.password },
-    });
-    dropMailboxCache();
-    refreshMailboxWatch();
-    return NextResponse.json({ ok: true, smartleadId: r.id, message: r.message });
+    const known = (await smartleadConfigured()) ? (await rawEmailAccounts()).find((a) => String(a.from_email ?? "").toLowerCase() === d.fromEmail) : undefined;
+    if (known) {
+      smartleadId = String(known.id);
+      inSmartlead = true;
+    } else {
+      const r = await saveEmailAccount({
+        id: null,
+        from_name: d.fromName,
+        from_email: d.fromEmail,
+        user_name: user,
+        password: d.password,
+        smtp_host: d.smtpHost,
+        smtp_port: d.smtpPort,
+        imap_host: d.imapHost,
+        imap_port: d.imapPort,
+        max_email_per_day: d.dailyLimit,
+        warmup_enabled: d.warmup,
+        total_warmup_per_day: Math.min(20, d.dailyLimit),
+        daily_rampup: 5,
+        reply_rate_percentage: 30,
+      });
+      smartleadId = r.id;
+      inSmartlead = true;
+    }
   } catch (e) {
-    return NextResponse.json({ error: `Smartlead did not accept the mailbox: ${(e as Error).message}` }, { status: 502 });
+    // 501 = this plan cannot create mailboxes by API: the upload file does it. Anything else is worth showing.
+    if (!(e instanceof SmartleadError && e.status === 501)) note = (e as Error).message;
   }
+  await saveMailbox({ email: d.fromEmail, name: d.fromName, smartleadId, smtp, imap });
+  dropMailboxCache();
+  refreshMailboxWatch();
+  return NextResponse.json({ ok: true, inSmartlead, note });
 }

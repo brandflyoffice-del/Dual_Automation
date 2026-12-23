@@ -80,7 +80,7 @@ async function smartlead(): Promise<ServiceHealth> {
       const box = m.data?.overall_mailbox_stats ?? {};
       const ok = Number(box.total_connected ?? 0);
       const down = Number(box.disconnected ?? 0);
-      const mailFix = { label: "Open Smartlead mailboxes", href: "https://app.smartlead.ai/app/email-accounts" };
+      const mailFix = { label: "Add mailboxes", href: "/mailboxes#add" };
       if (!ok) return { ...base, fix: mailFix, level: "error", detail: "Connected, but Smartlead has no working mailbox: no email can be sent until one is added in Smartlead" };
       if (down) return { ...base, fix: mailFix, level: "warn", detail: `${down} mailbox${down === 1 ? "" : "es"} disconnected in Smartlead (${ok} working)` };
       return { ...base, fix: { label: "Mailboxes & limits", href: "/mailboxes" }, level: "ok", detail: `Connected by sign-in · ${ok} mailbox${ok === 1 ? "" : "es"} working` };

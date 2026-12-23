@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { AlertTriangle, CalendarClock, CheckCircle2, ExternalLink, Flame, Info, Loader2, Mail, Pencil, RefreshCw, Send, XCircle } from "lucide-react";
+import { AlertTriangle, CalendarClock, CheckCircle2, Flame, Info, Loader2, Mail, Pencil, RefreshCw, Send, XCircle } from "lucide-react";
 import { toast } from "sonner";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -42,6 +42,9 @@ export function LimitsView() {
 
   useEffect(() => {
     load();
+    // the "Add mailboxes" card tells us when Smartlead has new ones
+    window.addEventListener("mailboxes-changed", load);
+    return () => window.removeEventListener("mailboxes-changed", load);
   }, [load]);
 
   if (!data && loading)
@@ -129,8 +132,8 @@ export function LimitsView() {
           {boxes.length === 0 ? (
             <div className="space-y-2 px-5 pb-5 text-sm text-muted-foreground">
               <p>Smartlead shows no mailboxes in this account, so no campaign can send.</p>
-              <a href="https://app.smartlead.ai/app/email-accounts" target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-[13px] text-emerald hover:underline">
-                <ExternalLink className="size-3.5" /> Open Smartlead &gt; Email Accounts
+              <a href="#add" className="text-[13px] text-emerald hover:underline">
+                Add them in the &quot;Add mailboxes&quot; card above
               </a>
             </div>
           ) : (

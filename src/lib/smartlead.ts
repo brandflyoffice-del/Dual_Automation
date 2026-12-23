@@ -625,8 +625,12 @@ export function rawEmailAccounts(): Promise<Record<string, unknown>[]> {
 
 /** Creates (or, with id, updates) an SMTP/IMAP mailbox in Smartlead. Smartlead tests both logins and refuses bad ones. */
 export async function saveEmailAccount(body: Record<string, unknown>): Promise<{ id: string | null; message: string }> {
-  if (await viaMcp()) throw new SmartleadError("Adding a mailbox needs Smartlead's API (Pro plan). On the Base plan add it in Smartlead > Email Accounts, then press Sync from Smartlead.", 501);
-  const r = await sl<Record<string, unknown>>("POST", "/email-accounts/save", body);
+  // The sign-in has no tool for this, so it always goes through the API key. 501 = no usable key (Base plan).
+  const needsFile = () => new SmartleadError("Smartlead only lets the Pro plan add mailboxes by API. Use the upload file on the Mailboxes page.", 501);
+  if (!(await apiKey())) throw needsFile();
+  const r = await sl<Record<string, unknown>>("POST", "/email-accounts/save", body).catch((e) => {
+    throw e instanceof SmartleadError && (e.status === 401 || e.status === 403) ? needsFile() : e;
+  });
   dropCache("mailboxes");
   const id = (r && (r.emailAccountId ?? r.id ?? (r.data as Record<string, unknown> | undefined)?.id)) as string | number | undefined;
   return { id: id != null ? String(id) : null, message: String((r && (r.message as string)) || "saved") };
